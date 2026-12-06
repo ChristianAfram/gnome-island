@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Island · design mock</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* Geometry and motion follow docs/reference.md §6.5 (measured from Apple WWDC23 footage). */
+:root{
+  --f:"Inter Display","Inter",sans-serif;
+  --blue:#0A84FF; --orange:#FF9F0A; --red:#FF453A; --green:#30D158; --coral:#D97757;
+  --tile:#1c1c1e; --dim:rgba(235,235,245,.6); --dim2:rgba(235,235,245,.42);
+  --ease:cubic-bezier(.23,1,.32,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#0b0b0d;color:#f5f5f7;font-family:var(--f);-webkit-font-smoothing:antialiased}
+body{min-width:1780px;padding:28px 30px 40px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+svg{display:block}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+
+/* ---------- stage ---------- */
+.stage{position:relative;width:1720px;height:720px;margin:0 auto;border-radius:16px;overflow:hidden;isolation:isolate;
+  background:
+    radial-gradient(900px 620px at 16% 6%, #f6cbb5 0%, rgba(246,203,181,0) 62%),
+    radial-gradient(820px 700px at 86% 12%, #c2b8f3 0%, rgba(194,184,243,0) 62%),
+    radial-gradient(1000px 640px at 52% 110%, #a6d5cf 0%, rgba(166,213,207,0) 62%),
+    linear-gradient(180deg,#e2e5ef 0%,#cdd5e6 100%);
+  user-select:none;-webkit-user-select:none}
+.stage::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.07;mix-blend-mode:multiply;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .9 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>")}
+.stage-note{position:absolute;left:22px;bottom:18px;font-size:12px;color:rgba(30,34,48,.45);letter-spacing:.01em}
+.layer{position:absolute;inset:0;pointer-events:none;z-index:2}
+#neck{position:absolute;left:0;top:0;overflow:visible}
+
+/* ---------- island: pure #000, no shadow, no keyline (Apple has none) ---------- */
+.island,.bubble{position:absolute;background:#000;overflow:hidden;pointer-events:auto;color:#fff;cursor:pointer;outline:none}
+.island{top:15px;left:765px;width:190px;height:56px;border-radius:28px;z-index:3}
+.bubble{left:0;top:0;width:60px;height:56px;border-radius:28px;z-index:2;display:none}
+.slots{position:absolute;inset:0}
+.slot{position:absolute;top:0;left:50%;translate:-50% 0;transform-origin:50% 0;will-change:opacity,filter}
+.slot.pill{left:0;right:0;translate:none;top:var(--vo,0px);height:56px}
+.bubble .slot{top:50%;translate:-50% -50%;transform-origin:50% 50%}
+
+/* privacy dots */
+.dots{position:absolute;display:flex;gap:5px;align-items:center;height:9px;pointer-events:none;z-index:5;
+  transition:top .42s var(--ease),right .42s var(--ease)}
+.dots i{display:none;width:9px;height:9px;border-radius:50%}
+.dots i.on{display:block;animation:dotIn .5s var(--ease) both}
+.dots .d-rec{background:var(--red)}
+.dots .d-mic{background:var(--orange)}
+.dots .d-cam{background:var(--green)}
+@keyframes dotIn{from{transform:scale(.2);opacity:0}to{transform:none;opacity:1}}
+
+/* compact layout: content hugs the pill's ends; each wing is sized by its content */
+.cmp{position:relative;width:100%;height:56px}
+.cmp .L,.cmp .R{position:absolute;top:12px;width:32px;height:32px;display:grid;place-items:center}
+.cmp .L{left:12px}.cmp .R{right:calc(12px + var(--dx,0px))}
+.cmp .LT,.cmp .RT{position:absolute;top:0;height:56px;display:flex;align-items:center;gap:8px;font-size:20px;font-weight:600;letter-spacing:-.01em;white-space:nowrap}
+.cmp .LT{left:22px}.cmp .RT{right:calc(22px + var(--dx,0px))}
+.cmp .RT.num{font-size:22px}
+.orange{color:var(--orange)}.green{color:var(--green)}
+.clock{width:100%;height:56px;display:grid;place-items:center;font-size:22px;font-weight:600;letter-spacing:-.01em}
+
+.art{position:relative;overflow:hidden;flex:none;
+  background:
+    radial-gradient(circle at 70% 28%, rgba(255,214,140,.95) 0 14%, rgba(255,214,140,0) 15%),
+    radial-gradient(120% 90% at 20% 100%, #2a1c8f 0%, rgba(42,28,143,0) 60%),
+    linear-gradient(140deg,#ff4f8b 0%,#c13dd8 52%,#4b2bb0 100%);
+  box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14)}
+.art::after{content:"";position:absolute;left:-10%;right:-10%;bottom:18%;height:22%;background:rgba(18,8,48,.55);transform:skewY(-8deg)}
+
+.wave{display:flex;align-items:center;justify-content:center;gap:3px;width:32px;height:32px}
+.wave i{width:3.5px;height:24px;border-radius:2px;background:linear-gradient(180deg,#ff9cc0,#ff4f8b 60%,#c74bff);transform:scaleY(.35);
+  animation:wv var(--d) ease-in-out var(--dl) infinite alternate}
+.wave.paused i{animation-play-state:paused}
+@keyframes wv{0%{transform:scaleY(.22)}40%{transform:scaleY(1)}70%{transform:scaleY(.5)}100%{transform:scaleY(.82)}}
+
+.hbar{position:absolute;left:62px;right:calc(28px + var(--dx,0px));top:25px;height:6px;border-radius:3px;background:rgba(255,255,255,.22);overflow:hidden}
+.hbar i{display:block;height:100%;width:0;background:#fff;border-radius:3px;transition:width .32s var(--ease)}
+
+.pulse{position:relative;width:12px;height:12px;border-radius:50%;background:var(--orange);animation:breathe 1.6s ease-in-out infinite}
+.pulse::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--orange);animation:ping 1.6s cubic-bezier(.2,.6,.3,1) infinite}
+@keyframes ping{from{transform:scale(1);opacity:.6}to{transform:scale(2.7);opacity:0}}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(.86)}}
+
+.rings{position:absolute;right:calc(14px + var(--dx,0px));top:15px;display:flex;gap:8px}
+.ring circle{fill:none;stroke-width:3.4}
+.ring .tr{stroke:rgba(255,255,255,.18)}
+.ring .pr{stroke-linecap:round;transition:stroke-dashoffset .6s var(--ease),stroke .4s}
+
+/* ---------- control centre: 557 wide (Apple's expanded width), 30 px insets ---------- */
+.cc{width:557px;height:290px;padding:30px;display:grid;grid-template-columns:150px 60px 60px 197px;grid-template-rows:150px 70px;gap:10px;
+  grid-template-areas:"a b c d" "e f f d"}
+.tile{background:var(--tile);border-radius:22px;position:relative;overflow:hidden}
+.conn{grid-area:a;display:grid;grid-template-columns:56px 56px;grid-template-rows:56px 56px;gap:12px;place-content:center}
+.cbtn{width:56px;height:56px;border-radius:50%;background:rgba(255,255,255,.14);display:grid;place-items:center;color:#fff;transition:background .25s,transform .2s var(--ease)}
+.cbtn:active{transform:scale(.92)}
+.cbtn.on{background:var(--blue)}
+.cbtn svg{width:25px;height:25px}
+.vs{cursor:ns-resize;touch-action:none}
+.vs .fill{position:absolute;left:0;right:0;bottom:0;background:#fff;transition:height .12s linear}
+.vs svg{position:absolute;left:50%;bottom:16px;translate:-50% 0;width:24px;height:24px;color:#fff;transition:color .2s}
+.vs.lit svg{color:#2c2c2e}
+.vs.b1{grid-area:b}.vs.b2{grid-area:c}
+.cal{grid-area:d;padding:0 12px;display:flex;flex-direction:column;justify-content:center}
+.cal-h{height:20px;display:flex;align-items:center;padding-left:4px;font-size:12.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--red)}
+.cal-g{display:grid;grid-template-columns:repeat(7,1fr);margin-top:6px;text-align:center}
+.cal-g .wd{height:18px;line-height:18px;font-size:10.5px;font-weight:600;color:var(--dim2)}
+.cal-g .dy{height:27px;display:grid;place-items:center;font-size:12.5px;font-weight:500}
+.cal-g .we{color:rgba(235,235,245,.5)}
+.cal-g .td span{width:23px;height:23px;border-radius:50%;background:var(--red);display:grid;place-items:center;font-weight:700;color:#fff}
+.pw{grid-area:e;display:flex;align-items:center;justify-content:center;gap:12px}
+.ws{grid-area:f;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px}
+.rbtn{width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.14);display:grid;place-items:center;flex:none;transition:transform .2s var(--ease),background .2s}
+.rbtn:hover{background:rgba(255,255,255,.2)}.rbtn:active{transform:scale(.9)}
+.rbtn svg{width:18px;height:18px}
+.ws .lb{font-size:12.5px;color:var(--dim)}
+.wsd{display:flex;gap:8px;align-items:center;height:12px}
+.wsd b{display:block;width:8px;height:8px;border-radius:4px;background:rgba(255,255,255,.3);cursor:pointer;transition:width .4s var(--ease),background .4s}
+.wsd b.cur{width:24px;background:#fff}
+
+/* ---------- music expanded 557 x 240 ---------- */
+.mx{width:557px;height:240px;padding:32px 30px 24px;display:flex;flex-direction:column;justify-content:space-between}
+.mx-top{display:flex;align-items:center;gap:16px;height:72px}
+.mx-meta{flex:1;min-width:0}
+.mx-meta .t{font-size:22px;font-weight:600;letter-spacing:-.015em;line-height:28px}
+.mx-meta .s{font-size:18px;color:var(--dim);line-height:24px}
+.mx-top .wave{margin-right:var(--dotsw,0px);transition:margin .42s var(--ease)}
+.mx-seek{display:flex;align-items:center;gap:12px;font-size:13px;font-weight:500;color:var(--dim)}
+.mx-seek span{width:40px}.mx-seek span:last-child{text-align:right}
+.sbar{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden}
+.sbar i{display:block;height:100%;background:#fff;border-radius:3px;transition:width 1s linear}
+.mx-ctl{position:relative;display:flex;justify-content:center;align-items:center;gap:48px;height:44px}
+.cb{width:44px;height:44px;display:grid;place-items:center;border-radius:50%;transition:background .2s,transform .2s var(--ease)}
+.cb:hover{background:rgba(255,255,255,.09)}.cb:active{transform:scale(.88)}
+.cb svg{width:30px;height:30px}.cb.big svg{width:36px;height:36px}
+.cb.side{position:absolute;top:0}.cb.side svg{width:24px;height:24px;color:var(--dim)}
+.cb.air{right:-10px}.cb.lyr{left:-10px}
+
+/* ---------- cards 557 x 150 ---------- */
+.nt{width:557px;height:150px;padding:0 30px;display:flex;align-items:center;gap:16px}
+.appicon{width:56px;height:56px;border-radius:13px;flex:none;display:grid;place-items:center}
+@supports (corner-shape: superellipse(1.5)){ .appicon{border-radius:17px;corner-shape:superellipse(1.6)} }
+.nt-b{flex:1;min-width:0}
+.nt-top{display:flex;justify-content:space-between;align-items:center;height:18px;font-size:14px;font-weight:500;color:var(--dim)}
+.nt-top .when{margin-right:var(--dotsw,0px);transition:margin .42s var(--ease)}
+.nt-t{font-size:19px;font-weight:600;letter-spacing:-.01em;line-height:24px;margin-top:3px}
+.nt-x{font-size:16px;color:rgba(235,235,245,.78);line-height:21px;margin-top:1px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tx{width:557px;height:150px;padding:0 30px;display:flex;align-items:center}
+.tx .btns{display:flex;gap:14px}
+.rb{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;transition:transform .2s var(--ease)}
+.rb:active{transform:scale(.9)}
+.rb svg{width:26px;height:26px}
+.rb.pz{background:rgba(255,159,10,.22);color:var(--orange)}
+.rb.cx{background:rgba(255,255,255,.16);color:#fff}
+.tx .tm{margin-left:auto;text-align:right}
+.tx .lbl{font-size:16px;font-weight:600;color:var(--orange);line-height:20px;margin-right:var(--dotsw,0px);transition:margin .42s var(--ease)}
+.tx .big{font-size:60px;font-weight:300;color:var(--orange);letter-spacing:-.02em;line-height:64px}
+
+/* ---------- toast ---------- */
+.toast{position:absolute;left:50%;bottom:64px;translate:-50% 0;padding:11px 18px;border-radius:14px;font-size:14px;font-weight:500;
+  background:rgba(28,28,30,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);color:#fff;
+  opacity:0;transform:translateY(8px) scale(.97);transition:opacity .3s var(--ease),transform .4s var(--ease);pointer-events:none;z-index:4;
+  display:flex;align-items:center;gap:8px}
+.toast.show{opacity:1;transform:none}
+.toast svg{width:16px;height:16px;color:var(--dim)}
+
+/* ---------- caption + controls ---------- */
+.caption{width:1720px;margin:16px auto 0;display:flex;align-items:baseline;gap:12px;min-height:26px}
+#capNum{font-size:13px;font-weight:700;color:var(--orange);letter-spacing:.04em}
+#capText{font-size:16px;font-weight:500;color:#f5f5f7}
+#capSub{font-size:14px;color:rgba(235,235,245,.5)}
+.controls{width:1720px;margin:16px auto 0;display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.grp{background:#151517;border:1px solid #232326;border-radius:14px;padding:12px 12px 14px}
+.grp h3{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:rgba(235,235,245,.4);margin:0 2px 10px}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+.btn{height:32px;padding:0 12px;border-radius:9px;background:#212124;font-size:13px;font-weight:500;color:#e8e8ed;display:inline-flex;align-items:center;gap:7px;transition:background .2s,color .2s}
+.btn:hover{background:#2b2b2f}
+.btn b{font-size:11px;color:rgba(235,235,245,.45);font-weight:600}
+.btn.on{background:#f5f5f7;color:#000}.btn.on b{color:rgba(0,0,0,.5)}
+.btn.tog.on{background:var(--blue);color:#fff}.btn.tog.on b{color:rgba(255,255,255,.7)}
+.btn.primary{background:var(--orange);color:#000}
+.btn.primary.on{background:#fff}
+.help{width:1720px;margin:14px auto 0;font-size:12.5px;color:rgba(235,235,245,.38)}
+</style>
+</head>
+<body>
+
+<div class="stage" id="stage">
+  <div class="layer" id="layer">
+    <svg id="neck" width="1720" height="260" viewBox="0 0 1720 260"><path id="neckPath" fill="#000" d=""/></svg>
+    <div class="bubble" id="bubble" aria-label="Second activity"><div class="slots"></div></div>
+    <div class="island" id="island" role="button" tabindex="0" aria-label="Island">
+      <div class="slots"></div>
+      <div class="dots" id="dots"><i class="d-rec"></i><i class="d-mic"></i><i class="d-cam"></i></div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+  <div class="stage-note">Top-centre crop of a 3440 × 1440 screen, shown at 1:1 px · no top bar · sizes and springs measured from Apple footage</div>
+</div>
+
+<div class="caption"><span id="capNum"></span><span id="capText"></span><span id="capSub"></span></div>
+
+<div class="controls" id="controls">
+  <div class="grp"><h3>Core</h3><div class="btns">
+    <button class="btn" data-go="idle"><b>1</b>Idle</button>
+    <button class="btn" data-go="hover"><b>2</b>Hover</button>
+    <button class="btn" data-go="cc"><b>3</b>Control centre</button>
+    <button class="btn" data-go="music"><b>4</b>Music</button>
+    <button class="btn" data-go="musicX"><b>5</b>Music expanded</button>
+  </div></div>
+  <div class="grp"><h3>System pop-ups</h3><div class="btns">
+    <button class="btn" data-go="vol"><b>6</b>Volume</button>
+    <button class="btn" data-go="bri"><b>6</b>Brightness</button>
+    <button class="btn" data-go="notif"><b>7</b>Notification</button>
+    <button class="btn" data-go="download"><b>11</b>Download</button>
+    <button class="btn" data-go="charging"><b>11</b>Charging</button>
+  </div></div>
+  <div class="grp"><h3>Claude · timer</h3><div class="btns">
+    <button class="btn" data-go="claude"><b>8</b>Claude needs you</button>
+    <button class="btn" data-go="claudeRun"><b>9</b>Claude running</button>
+    <button class="btn tog" data-go="usage85" id="tUsage">Usage 85 %</button>
+    <button class="btn" data-go="timer"><b>10</b>Timer</button>
+    <button class="btn" data-go="timerX"><b>10</b>Timer expanded</button>
+  </div></div>
+  <div class="grp"><h3>Privacy · split · demo</h3><div class="btns">
+    <button class="btn" data-go="privacy"><b>12</b>All dots</button>
+    <button class="btn tog" data-go="cam" id="tCam">Camera</button>
+    <button class="btn tog" data-go="mic" id="tMic">Mic</button>
+    <button class="btn tog" data-go="rec" id="tRec">Rec</button>
+    <button class="btn" data-go="split"><b>13</b>Split</button>
+    <button class="btn tog" data-go="attached" id="tAtt">Attached minimal</button>
+    <button class="btn" data-go="swap">Swap</button>
+    <button class="btn primary" data-go="tour" id="tTour">Autoplay tour</button>
+    <button class="btn tog" data-go="slow" id="tSlow">Slow motion ×0.25</button>
+  </div></div>
+</div>
+<div class="help">On the island: hover grows it · click expands · hold 0.5 s opens the app · Esc or a click outside closes · drag the sliders in the control centre · click the bubble to swap.</div>
+
+<script>
+'use strict';
+/* =================== helpers =================== */
+const $ = (s, r = document) => r.querySelector(s);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const fmt = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+/* =================== icons (24 grid, currentColor) =================== */
+const sv = inner => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+const ICO = {
+  wifi: sv('<path d="M2.6 9.2a13.6 13.6 0 0 1 18.8 0M5.7 12.5a9.2 9.2 0 0 1 12.6 0M8.8 15.8a4.8 4.8 0 0 1 6.4 0" stroke-width="2.3"/><circle cx="12" cy="19.2" r="1.7" fill="currentColor" stroke="none"/>'),
+  bt: sv('<path d="M6.8 7.4 17 16.6l-5 4.4V3l5 4.4L6.8 16.6" stroke-width="2.1"/>'),
+  plane: sv('<path d="M21 15.6v-1.9l-7.6-4.8V3.8a1.4 1.4 0 0 0-2.8 0v5.1L3 13.7v1.9l7.6-2.4v5l-2 1.5V21l3.4-1 3.4 1v-1.3l-2-1.5v-5z" fill="currentColor" stroke="none"/>'),
+  moon: sv('<path d="M20 14.6A8.2 8.2 0 0 1 9.4 4 8.4 8.4 0 1 0 20 14.6z" fill="currentColor" stroke="none"/>'),
+  power: sv('<path d="M12 3.2v8.3" stroke-width="2.2"/><path d="M7.2 6.3a7.4 7.4 0 1 0 9.6 0" stroke-width="2.2"/>'),
+  lock: sv('<rect x="5" y="10.5" width="14" height="10" rx="2.4" fill="currentColor" stroke="none"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" stroke-width="2.2"/>'),
+  suspend: sv('<path d="M14.5 3.6A8.6 8.6 0 1 0 20.4 15a7 7 0 0 1-5.9-11.4z" stroke-width="2.1"/><path d="M15.5 8.2h4l-4 4.6h4" stroke-width="1.8"/>'),
+  sun: sv('<circle cx="12" cy="12" r="4.2" fill="currentColor" stroke="none"/><path d="M12 2.6v2M12 19.4v2M2.6 12h2M19.4 12h2M5.4 5.4l1.4 1.4M17.2 17.2l1.4 1.4M5.4 18.6l1.4-1.4M17.2 6.8l1.4-1.4" stroke-width="2"/>'),
+  speaker: sv('<path d="M3.6 9.2h3.6L12 5.2v13.6l-4.8-4H3.6a.8.8 0 0 1-.8-.8V10a.8.8 0 0 1 .8-.8z" fill="currentColor" stroke="none"/><path d="M15.6 9a4.4 4.4 0 0 1 0 6M18.4 6.4a8 8 0 0 1 0 11.2" stroke-width="2"/>'),
+  play: sv('<path d="M7.5 4.9v14.2a1.1 1.1 0 0 0 1.7.94l11.3-7.1a1.1 1.1 0 0 0 0-1.88L9.2 3.96a1.1 1.1 0 0 0-1.7.94z" fill="currentColor" stroke="none"/>'),
+  pause: sv('<rect x="5.6" y="4.4" width="4.6" height="15.2" rx="1.3" fill="currentColor" stroke="none"/><rect x="13.8" y="4.4" width="4.6" height="15.2" rx="1.3" fill="currentColor" stroke="none"/>'),
+  next: sv('<path d="M3 6.6v10.8a.8.8 0 0 0 1.25.66L11.6 13a1.2 1.2 0 0 0 0-2L4.25 5.94A.8.8 0 0 0 3 6.6zM12.2 6.6v10.8a.8.8 0 0 0 1.25.66L20.8 13a1.2 1.2 0 0 0 0-2l-7.35-5.06a.8.8 0 0 0-1.25.66z" fill="currentColor" stroke="none"/>'),
+  prev: sv('<path d="M21 6.6v10.8a.8.8 0 0 1-1.25.66L12.4 13a1.2 1.2 0 0 1 0-2l7.35-5.06A.8.8 0 0 1 21 6.6zM11.8 6.6v10.8a.8.8 0 0 1-1.25.66L3.2 13a1.2 1.2 0 0 1 0-2l7.35-5.06a.8.8 0 0 1 1.25.66z" fill="currentColor" stroke="none"/>'),
+  air: sv('<path d="M6.5 17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-1.5" stroke-width="1.9"/><path d="M12 14.2l5 6.3H7z" fill="currentColor" stroke="none"/>'),
+  lyr: sv('<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 17h-8l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5z" stroke-width="1.9"/><path d="M8 10h8M8 13h5" stroke-width="1.9"/>'),
+  timer: sv('<circle cx="12" cy="13.4" r="7.6" stroke-width="2.2"/><path d="M12 13.4V9.2M9.8 2.8h4.4M18.4 6.4l1.4-1.4" stroke-width="2.2"/>'),
+  x: sv('<path d="M7 7l10 10M17 7 7 17" stroke-width="2.4"/>'),
+  jump: sv('<path d="M8 16 16 8M9.5 8H16v6.5" stroke-width="2.2"/>'),
+  msg: sv('<path d="M12 4.2c-5.1 0-9.2 3.3-9.2 7.4 0 2.4 1.4 4.5 3.6 5.8-.2 1.3-.9 2.5-2 3.3 2-.1 3.8-.9 5-2 .8.2 1.7.3 2.6.3 5.1 0 9.2-3.3 9.2-7.4S17.1 4.2 12 4.2z" fill="currentColor" stroke="none"/>'),
+};
+const sized = (ico, s) => ico.replace('<svg', `<svg width="${s}" height="${s}"`);
+function claude(size, color) {
+  const L = [10, 8.2, 9.6, 7.8, 10.2, 8.5, 9.3, 8, 10, 8.7, 9.5, 8.3];
+  let p = '';
+  for (let i = 0; i < L.length; i++) {
+    const a = (i / L.length) * Math.PI * 2 - Math.PI / 2 + 0.12;
+    p += `M${(12 + Math.cos(a) * 1.6).toFixed(2)} ${(12 + Math.sin(a) * 1.6).toFixed(2)}L${(12 + Math.cos(a) * L[i]).toFixed(2)} ${(12 + Math.sin(a) * L[i]).toFixed(2)}`;
+  }
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="color:${color}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="${p}"/></svg>`;
+}
+function battery(p, color, bolt) {
+  return `<svg viewBox="0 0 30 16" width="34" height="18" style="color:${color}"><rect x="1" y="1" width="25" height="14" rx="4" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/><rect x="27.4" y="5.4" width="1.8" height="5.2" rx=".9" fill="currentColor" fill-opacity=".45"/><rect x="3.2" y="3.2" width="${(20.6 * p).toFixed(2)}" height="9.6" rx="2.2" fill="currentColor"/>${bolt ? '<path d="M14.6 2.6 10.4 8.6h3.4l-1.2 4.8 4.4-6.2h-3.4z" fill="#000" stroke="#000" stroke-width=".6" stroke-linejoin="round"/>' : ''}</svg>`;
+}
+const RC = 2 * Math.PI * 10;
+const ring = bind => `<svg class="ring" viewBox="0 0 26 26" width="26" height="26"><circle class="tr" cx="13" cy="13" r="10"/><circle class="pr" data-b="${bind}" cx="13" cy="13" r="10" stroke-dasharray="${RC.toFixed(2)}" stroke-dashoffset="${RC.toFixed(2)}" transform="rotate(-90 13 13)"/></svg>`;
+const DLC = 2 * Math.PI * 12.5;
+const dlRing = () => `<svg viewBox="0 0 32 32" width="32" height="32"><circle cx="16" cy="16" r="12.5" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="3"/><circle data-b="dlring" cx="16" cy="16" r="12.5" fill="none" stroke="#0A84FF" stroke-width="3" stroke-linecap="round" stroke-dasharray="${DLC.toFixed(2)}" stroke-dashoffset="${DLC.toFixed(2)}" transform="rotate(-90 16 16)" style="transition:stroke-dashoffset .5s cubic-bezier(.23,1,.32,1),stroke .3s"/><g data-b="dlglyph"><path d="M16 10v10M12 16.2l4 4 4-4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
+const art = (s, r) => `<div class="art" style="width:${s}px;height:${s}px;border-radius:${r}px"></div>`;
+const wave = () => `<div class="wave${app.playing ? '' : ' paused'}">${[0.62, 0.47, 0.71, 0.53, 0.66].map((d, i) => `<i style="--d:${d}s;--dl:-${(i * 0.17).toFixed(2)}s"></i>`).join('')}</div>`;
+const cmp = inner => `<div class="cmp">${inner}</div>`;
+
+/* =================== app state =================== */
+const app = {
+  base: { kind: 'idle' }, overlay: null, split: { main: 'music', bubble: 'claudeRun' }, attached: false,
+  hover: false, forceHover: false, press: false,
+  privacy: { rec: false, mic: false, cam: false },
+  dnd: false, wifi: true, bt: true, plane: false, ws: 1,
+  vol: 0.56, bri: 0.72, playing: true, pos: 84, dur: 255,
+  timer: { left: 754, running: true }, dl: { p: 0.38 },
+  usage: { five: 0.42, week: 0.63 }, usageHigh: false,
+  caption: null, slow: false, tour: null,
+};
+let SLOW = 1;
+
+/* Desktop px from docs/reference.md §6.5. Pills: L / R = wing beyond the 190 px idle pill on each side,
+   sized by content (~82 for one icon or short text, up to ~120 for words); sides may differ. */
+const IDLE_HALF = 95, PILL_H = 56, TOP = 15, CX = 860, CARD_R = 67, BUB_W = 60, GAP = 12;
+const DEFS = {
+  idle:       { pill: 1, L: 0,   R: 0,   app: 'Clock', sym: 1 },
+  music:      { pill: 1, L: 82,  R: 82,  app: 'Music' },
+  hudVol:     { pill: 1, L: 82,  R: 82,  app: 'Sound settings' },
+  hudBri:     { pill: 1, L: 82,  R: 82,  app: 'Display settings' },
+  claudeNeed: { pill: 1, L: 82,  R: 120, app: 'Claude' },
+  claudeRun:  { pill: 1, L: 82,  R: 82,  app: 'Claude' },
+  timer:      { pill: 1, L: 82,  R: 90,  app: 'Clock' },
+  download:   { pill: 1, L: 82,  R: 90,  app: 'Files' },
+  charging:   { pill: 1, L: 116, R: 112, app: 'Power settings' },
+  attMusic:   { pill: 1, L: 44,  R: 0,   app: 'Music' },   // attached minimal: leading side only
+  attClaude:  { pill: 1, L: 44,  R: 0,   app: 'Claude' },
+  cc:         { w: 557, h: 290, ret: 'idle', dots: [65.5, 42] },
+  musicX:     { w: 557, h: 240, ret: 'music', dots: [68, 30] },
+  timerX:     { w: 557, h: 150, ret: 'timer', dots: [43, 30] },
+  notif:      { w: 557, h: 150, dots: [39.5, 30], app: 'Messages' },
+  claudeDrop: { w: 557, h: 150, dots: [50.5, 30], app: 'Claude' },
+};
+const CAP = {
+  idle: ['01', 'Idle', 'the clock · hover, click or hold it'],
+  hover: ['02', 'Hover', 'grows 6 % on a soft spring'],
+  cc: ['03', 'Control centre', 'Esc or a click outside closes it · sliders drag'],
+  music: ['04', 'Music · compact', 'cover art left, waveform tinted by the art'],
+  musicX: ['05', 'Music · expanded', 'seek bar, controls, output device'],
+  hudVol: ['06', 'Volume', 'thin bar inside the pill, returns after 1.5 s'],
+  hudBri: ['06', 'Brightness', 'thin bar inside the pill, returns after 1.5 s'],
+  notif: ['07', 'Notification', 'drops in, holds 5 s, springs back'],
+  claudeDrop: ['08', 'Claude needs you', 'drops in once, shrinks to a pulse after 4 s'],
+  claudeNeed: ['08', 'Claude needs you · compact', 'pulses until answered · click jumps to the window'],
+  claudeRun: ['09', 'Claude running', 'usage rings: 5 h and week · red from 80 %'],
+  timer: ['10', 'Timer · compact', 'ticking countdown · click to expand'],
+  timerX: ['10', 'Timer · expanded', 'pause and cancel'],
+  download: ['11', 'Download', 'progress ring and percent'],
+  charging: ['11', 'Charging', 'brief drop-in when the cable goes in'],
+  privacy: ['12', 'Privacy dots', 'screen recording · mic · camera — always visible, at the right edge'],
+  split: ['13', 'Split bubble', 'compact + detached minimal · click the bubble to swap'],
+  splitAtt: ['13', 'Split bubble · attached minimal', 'leading icon + detached minimal · click the bubble to swap'],
+};
+
+/* =================== content builders =================== */
+const CONTENT = {
+  idle: () => `<div class="clock num">3:42</div>`,
+  music: () => cmp(`<div class="L">${art(32, 8)}</div><div class="R">${wave()}</div>`),
+  attMusic: () => cmp(`<div class="L">${art(32, 8)}</div>`),
+  attClaude: () => cmp(`<div class="L">${claude(26, 'var(--coral)')}</div>`),
+  hudVol: () => cmp(`<div class="L">${sized(ICO.speaker, 26)}</div><div class="hbar"><i data-b="hud"></i></div>`),
+  hudBri: () => cmp(`<div class="L">${sized(ICO.sun, 27)}</div><div class="hbar"><i data-b="hud"></i></div>`),
+  claudeNeed: () => cmp(`<div class="L"><span class="pulse"></span></div><div class="RT orange">needs you</div>`),
+  claudeRun: () => cmp(`<div class="L">${claude(26, 'var(--coral)')}</div><div class="rings">${ring('u5')}${ring('uw')}</div>`),
+  timer: () => cmp(`<div class="L orange">${sized(ICO.timer, 27)}</div><div class="RT orange num" data-b="timer">12:34</div>`),
+  download: () => cmp(`<div class="L">${dlRing()}</div><div class="RT num" data-b="dl">38%</div>`),
+  charging: () => cmp(`<div class="LT">Charging</div><div class="RT green"><span class="num" style="font-size:20px">64%</span>${battery(0.64, 'var(--green)', true)}</div>`),
+  cc: () => {
+    const c = (id, ico) => `<button class="cbtn" data-tg="${id}" aria-label="${id}">${ico}</button>`;
+    const first = new Date(2026, 11, 1), today = 6, off = (first.getDay() + 6) % 7;
+    let g = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<div class="wd">${d}</div>`).join('');
+    for (let i = 0; i < off; i++) g += '<div class="dy"></div>';
+    for (let d = 1; d <= 31; d++) {
+      const col = (off + d - 1) % 7;
+      g += `<div class="dy num${col >= 5 ? ' we' : ''}${d === today ? ' td' : ''}">${d === today ? `<span>${d}</span>` : d}</div>`;
+    }
+    const wsd = [0, 1, 2, 3].map(i => `<b data-ws="${i}"></b>`).join('');
+    return `<div class="cc">
+      <div class="tile conn">${c('plane', ICO.plane)}${c('wifi', ICO.wifi)}${c('bt', ICO.bt)}${c('dnd', ICO.moon)}</div>
+      <div class="tile vs b1" data-sl="bri"><div class="fill"></div>${ICO.sun}</div>
+      <div class="tile vs b2" data-sl="vol"><div class="fill"></div>${ICO.speaker}</div>
+      <div class="tile cal"><div class="cal-h">December 2026</div><div class="cal-g">${g}</div></div>
+      <div class="tile pw"><button class="rbtn" data-act="lock" aria-label="Lock">${ICO.lock}</button><button class="rbtn" data-act="suspend" aria-label="Suspend">${ICO.suspend}</button><button class="rbtn" data-act="poweroff" aria-label="Power off">${ICO.power}</button></div>
+      <div class="tile ws"><div class="wsd">${wsd}</div><div class="lb" data-b="wsl">Workspace 2</div></div>
+    </div>`;
+  },
+  musicX: () => `<div class="mx">
+      <div class="mx-top">${art(72, 14)}<div class="mx-meta"><div class="t">Only You</div><div class="s">Intense</div></div>${wave()}</div>
+      <div class="mx-seek num"><span data-b="el">1:24</span><div class="sbar"><i data-b="seek"></i></div><span data-b="rem">-2:51</span></div>
+      <div class="mx-ctl"><button class="cb side lyr" data-act="lyrics" aria-label="Lyrics">${ICO.lyr}</button><button class="cb" data-act="prev" aria-label="Previous">${ICO.prev}</button><button class="cb big" data-act="play" data-b="play" aria-label="Play or pause">${app.playing ? ICO.pause : ICO.play}</button><button class="cb" data-act="next" aria-label="Next">${ICO.next}</button><button class="cb side air" data-act="air" aria-label="Output device">${ICO.air}</button></div>
+    </div>`,
+  notif: () => `<div class="nt"><div class="appicon" style="background:linear-gradient(180deg,#5df777,#0bbf2b)"><span style="color:#fff;width:32px;height:32px;display:block">${ICO.msg}</span></div>
+      <div class="nt-b"><div class="nt-top"><span>Messages</span><span class="when">now</span></div><div class="nt-t">Sam</div><div class="nt-x">Pushed the new hero shots to the shared folder. The arch one is unreal — want to look before the call at four?</div></div></div>`,
+  claudeDrop: () => `<div class="nt"><div class="appicon" style="background:rgba(255,159,10,.16)">${claude(32, 'var(--orange)')}</div>
+      <div class="nt-b"><div class="nt-top"><span style="color:var(--orange)">Claude Code</span><span class="when">now</span></div><div class="nt-t">Claude needs you</div><div class="nt-x">island · permission</div></div></div>`,
+  timerX: () => `<div class="tx"><div class="btns"><button class="rb pz" data-act="tpause" data-b="tpause" aria-label="Pause">${app.timer.running ? ICO.pause : ICO.play}</button><button class="rb cx" data-act="tcancel" aria-label="Cancel">${ICO.x}</button></div>
+      <div class="tm"><div class="lbl">Timer</div><div class="big num" data-b="timer">12:34</div></div></div>`,
+};
+const BUBBLE = {
+  claudeRun: () => `<div style="width:32px;height:32px;display:grid;place-items:center">${claude(26, 'var(--coral)')}</div>`,
+  music: () => art(30, 8),
+};
+
+/* =================== spring solver (mass 1) =================== */
+// Measured, docs/reference.md §6.3 / §6.5
+const SPR = {
+  grow:  { k: 66.1,  c: 8.27 },  // idle -> compact: response 0.77, ζ 0.51 (15.6 % overshoot)
+  expW:  { k: 63.7,  c: 11.4 },  // compact -> expanded after the pinch, width: response 0.79, ζ 0.71
+  expH:  { k: 61.8,  c: 11.6 },  // same, height: response 0.80, ζ 0.74
+  coll:  { k: 109.7, c: 16.3 },  // collapse: response 0.60, ζ 0.78
+  hover: { k: 158,   c: 20.1 },  // not measured (no hover on a phone): soft
+};
+class Spring {
+  constructor(x) { this.x = x; this.v = 0; this.t = x; this.cfg = SPR.grow; }
+  set(t, cfg) { this.t = t; if (cfg) this.cfg = cfg; }
+  step(dt) { const a = -this.cfg.k * (this.x - this.t) - this.cfg.c * this.v; this.v += a * dt; this.x += this.v * dt; }
+}
+// EL / ER: extent of the island left / right of the screen centre. H: height. BX: bubble's right edge from centre.
+const EL = new Spring(IDLE_HALF), ER = new Spring(IDLE_HALF), H = new Spring(PILL_H), BX = new Spring(IDLE_HALF);
+const SPRINGS = [EL, ER, H, BX];
+let sim = 0;                       // animation clock in seconds (slowed by slow motion)
+const fx = { bulge: null, pinch: null, split: null, bubbleAlive: false, leaving: false, squash: null };
+
+/* height bulge while the pill grows sideways (§6.3a: +11.5 % peaking at 0.30 s, back at 0.47 s, -2 % at 0.77 s) */
+function bulgeGrow(s) {
+  if (s < 0) return 0;
+  if (s < 0.30) return 6 * Math.sin(Math.PI / 2 * s / 0.30);
+  if (s < 0.47) return 6 * Math.cos(Math.PI / 2 * (s - 0.30) / 0.17);
+  if (s < 1.0) return -1.1 * Math.sin(Math.PI * (s - 0.47) / 0.53);
+  return 0;
+}
+/* split (§6.3d): bulge +18 % peaking at 0.50 s; pill settles in 0.43 s, bubble in 0.27 s, no overshoot */
+const bulgeSplit = s => s < 0 ? 0 : s < 0.5 ? 10 * Math.sin(Math.PI / 2 * s / 0.5) : s < 0.93 ? 10 * Math.cos(Math.PI / 2 * (s - 0.5) / 0.43) : 0;
+const bulgeBubble = s => s < 0.5 ? 10 : s < 0.77 ? 10 * Math.cos(Math.PI / 2 * (s - 0.5) / 0.27) : 0;
+/* neck thickness per frame from 0.50 s (29.97 fps), breaks at 0.733 s */
+const NECK = [1, 0.91, 0.80, 0.69, 0.59, 0.52, 0.32, 0.32];
+const neckAt = s => { const i = (s - 0.5) * 29.97, a = Math.floor(i), f = i - a; return NECK[clamp(a, 0, 7)] * (1 - f) + NECK[clamp(a + 1, 0, 7)] * f; };
+
+/* =================== surfaces (content cross-fade, §6.4) =================== */
+class Surface {
+  constructor(el) { this.el = el; this.box = $('.slots', el); this.key = null; this.slot = null; this.card = null; }
+  show(key, html, d, isBubble, inDelay) {
+    if (key === this.key) return false;
+    this.key = key;
+    const old = this.slot;
+    if (old) {
+      const op = +getComputedStyle(old).opacity;
+      old.getAnimations().forEach(a => a.cancel());
+      old.style.opacity = '0'; old.style.pointerEvents = 'none';
+      // out: starts with the motion, gone in 230 ms, blurring as it goes
+      old.animate([{ opacity: op, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(10px)' }],
+        { duration: 230 * SLOW, easing: 'cubic-bezier(.3,0,.7,1)', fill: 'forwards' }).finished.then(() => old.remove(), () => {});
+    }
+    if (!html) { this.slot = null; this.card = null; return true; }
+    const el = document.createElement('div');
+    el.className = 'slot' + (d && d.pill && !isBubble ? ' pill' : '');
+    if (d && !d.pill && !isBubble) { el.style.width = d.w + 'px'; el.style.height = d.h + 'px'; }
+    el.innerHTML = html;
+    this.box.appendChild(el);
+    // in: first visible 230 ms after growth starts, full after 200 ms
+    el.animate([{ opacity: 0, filter: 'blur(6px)' }, { opacity: 1, filter: 'blur(0px)' }],
+      { duration: 200 * SLOW, delay: (old ? inDelay : 60) * SLOW, easing: 'cubic-bezier(.2,0,.2,1)', fill: 'backwards' });
+    this.slot = el; this.card = d && !d.pill && !isBubble ? d : null;
+    return true;
+  }
+}
+const island = $('#island'), bubble = $('#bubble'), stage = $('#stage'), dotsEl = $('#dots'), neckPath = $('#neckPath');
+const main = new Surface(island), bub = new Surface(bubble);
+
+/* =================== render: state -> targets + content =================== */
+let lastSig = '', lastKind = null, lastF = 1;
+const inSplitBase = () => app.base.kind === 'split';
+const shown = () => {
+  if (app.overlay) return app.overlay.kind;
+  if (inSplitBase()) return app.attached ? (app.split.main === 'music' ? 'attMusic' : 'attClaude') : app.split.main;
+  return app.base.kind;
+};
+const dotCount = () => (app.privacy.rec ? 1 : 0) + (app.privacy.mic ? 1 : 0) + (app.privacy.cam ? 1 : 0);
+const pinchTo = e => e > IDLE_HALF + 5 ? e - 0.79 * (e - IDLE_HALF) : IDLE_HALF * 0.92;
+
+function render() {
+  const k = shown(), d = DEFS[k];
+  const n = dotCount(), dotsW = n ? n * 9 + (n - 1) * 5 : 0;
+  const extra = d.pill && n ? dotsW + 16 : 0;
+  island.style.setProperty('--dx', (d.pill && !d.sym ? extra : 0) + 'px');
+  island.style.setProperty('--dotsw', n ? dotsW + 12 + 'px' : '0px');
+
+  let tL, tR, tH;
+  if (d.pill) { tL = IDLE_HALF + d.L + (d.sym ? extra : 0); tR = IDLE_HALF + d.R + extra; tH = PILL_H; }
+  else { tL = tR = d.w / 2; tH = d.h; }
+  const split = inSplitBase() && !!d.pill;
+  const hov = !!d.pill && !split && (app.hover || app.forceHover);
+  const f = (hov ? 1.06 : 1) * (app.press && d.pill && !split ? 0.965 : 1);
+  tL *= f; tR *= f; tH *= f;
+  const mainR = tR, bubbleT = mainR + GAP + BUB_W;
+
+  let inDelay = 230;
+  const sig = [k, tL.toFixed(1), tR.toFixed(1), tH.toFixed(1), split].join('|');
+  if (sig !== lastSig) {
+    const hoverOnly = k === lastKind && f !== lastF && !split;
+    fx.pinch = null;
+    if (split && !fx.split) {
+      // split entry: one shape grows toward the bubble's far edge (aimed so its overshoot peak lands just past it)
+      fx.split = { t0: sim, phase: 'A', mainR, bubbleT }; fx.bubbleAlive = false; fx.leaving = false;
+      EL.set(tL, SPR.grow);
+      ER.set(ER.x + (bubbleT + 2 - ER.x) / 1.156, SPR.grow);
+      H.set(PILL_H, SPR.coll);
+      fx.bulge = { t0: sim, kind: 'split' };
+    } else if (split) {
+      // change inside the split (swap, dots): pieces move with the collapse spring
+      fx.split.mainR = mainR; fx.split.bubbleT = bubbleT;
+      EL.set(tL, SPR.coll); if (fx.split.phase !== 'A') ER.set(tR, SPR.coll); H.set(tH, SPR.coll);
+      BX.set(bubbleT, SPR.coll);
+    } else {
+      if (fx.split) { fx.split = null; if (fx.bubbleAlive) { fx.leaving = true; BX.set(IDLE_HALF - 40, SPR.coll); } }
+      if (!d.pill) {
+        // compact -> expanded: 333 ms pinch toward idle, then the expand springs (§6.3b)
+        fx.pinch = { t0: sim, from: [EL.x, ER.x, H.x], to: [pinchTo(EL.x), pinchTo(ER.x), H.x > PILL_H + 4 ? H.x - 0.79 * (H.x - PILL_H) : PILL_H], tg: [tL, tR, tH] };
+        inDelay = 333 + 230;
+      } else if (hoverOnly) {
+        EL.set(tL, SPR.hover); ER.set(tR, SPR.hover); H.set(tH, SPR.hover);
+      } else if (tL + tR > EL.x + ER.x + 20 && H.x < PILL_H + 14) {
+        EL.set(tL, SPR.grow); ER.set(tR, SPR.grow); H.set(tH, SPR.coll);
+        fx.bulge = { t0: sim, kind: 'grow' };
+      } else {
+        EL.set(tL, SPR.coll); ER.set(tR, SPR.coll); H.set(tH, SPR.coll);
+      }
+    }
+    lastSig = sig;
+  }
+  lastKind = k; lastF = f;
+
+  main.show(k, CONTENT[k](), d, false, inDelay);
+
+  // privacy dots: trailing end of a pill, header row of a card
+  ['rec', 'mic', 'cam'].forEach(id => dotsEl.querySelector('.d-' + id).classList.toggle('on', app.privacy[id]));
+  if (d.pill) { dotsEl.style.right = '20px'; dotsEl.style.top = 'calc(23.5px + var(--vo, 0px))'; }
+  else { dotsEl.style.top = (d.dots[0] - 4.5) + 'px'; dotsEl.style.right = d.dots[1] + 'px'; }
+
+  const showBub = split && fx.split && fx.split.phase !== 'A';
+  bub.show(showBub ? 'b-' + app.split.bubble : 'none', showBub ? BUBBLE[app.split.bubble]() : '', null, true, 230);
+
+  const ck = app.caption || (split && !app.overlay ? (app.attached ? 'splitAtt' : 'split') : k);
+  const c = CAP[ck] || CAP[k] || CAP.split;
+  $('#capNum').textContent = c[0]; $('#capText').textContent = c[1]; $('#capSub').textContent = '— ' + c[2];
+  binds();
+  syncButtons();
+}
+
+/* live values written into whatever slot shows them */
+function binds() {
+  const all = s => document.querySelectorAll(`[data-b="${s}"]`);
+  all('timer').forEach(e => e.textContent = fmt(app.timer.left));
+  const lvl = app.overlay && app.overlay.kind === 'hudBri' ? app.bri : app.vol;
+  all('hud').forEach(e => e.style.width = (lvl * 100).toFixed(1) + '%');
+  all('el').forEach(e => e.textContent = fmt(app.pos));
+  all('rem').forEach(e => e.textContent = '-' + fmt(app.dur - app.pos));
+  all('seek').forEach(e => e.style.width = (app.pos / app.dur * 100).toFixed(2) + '%');
+  all('play').forEach(e => { const w = app.playing ? 'pause' : 'play'; if (e.dataset.st !== w) { e.dataset.st = w; e.innerHTML = ICO[w]; } });
+  all('tpause').forEach(e => { const w = app.timer.running ? 'pause' : 'play'; if (e.dataset.st !== w) { e.dataset.st = w; e.innerHTML = ICO[w]; } });
+  document.querySelectorAll('.wave').forEach(e => e.classList.toggle('paused', !app.playing));
+  const u5 = app.usageHigh ? 0.85 : app.usage.five;
+  [['u5', u5], ['uw', app.usage.week]].forEach(([b, p]) => all(b).forEach(e => {
+    e.style.strokeDashoffset = (RC * (1 - p)).toFixed(2); e.style.stroke = p >= 0.8 ? 'var(--red)' : 'var(--coral)';
+  }));
+  const dp = Math.min(1, app.dl.p);
+  all('dl').forEach(e => e.textContent = dp >= 1 ? 'Done' : Math.round(dp * 100) + '%');
+  all('dlring').forEach(e => { e.style.strokeDashoffset = (DLC * (1 - dp)).toFixed(2); e.style.stroke = dp >= 1 ? 'var(--green)' : '#0A84FF'; });
+  all('dlglyph').forEach(e => { const w = dp >= 1 ? 'done' : 'arrow'; if (e.dataset.st !== w) { e.dataset.st = w;
+    e.innerHTML = w === 'done' ? '<path d="M10.5 14.8l3.4 3.4 6.4-7.2" fill="none" stroke="#30D158" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' : '<path d="M16 10v10M12 16.2l4 4 4-4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'; } });
+  document.querySelectorAll('[data-sl]').forEach(e => {
+    const v = app[e.dataset.sl]; e.querySelector('.fill').style.height = (v * 100).toFixed(1) + '%';
+    e.classList.toggle('lit', v * 150 > 44);
+  });
+  document.querySelectorAll('[data-tg]').forEach(e => e.classList.toggle('on', !!app[e.dataset.tg]));
+  document.querySelectorAll('[data-ws]').forEach(e => e.classList.toggle('cur', +e.dataset.ws === app.ws));
+  all('wsl').forEach(e => e.textContent = `Workspace ${app.ws + 1}`);
+}
+
+/* =================== frame loop =================== */
+let last = performance.now();
+const perf = { frames: 0, worst: 0, t0: performance.now() };
+function frame(now) {
+  const raw = Math.min((now - last) / 1000, 0.05); last = now;
+  perf.frames++; if (now - perf.t0 > 400) perf.worst = Math.max(perf.worst, raw * 1000);
+  const dt = raw / SLOW; sim += dt;
+
+  if (fx.pinch) {
+    const u = (sim - fx.pinch.t0) / 0.333, p = fx.pinch;
+    if (u >= 1) {
+      [EL, ER, H].forEach((s, i) => { s.x = p.to[i]; s.v = 0; });
+      EL.set(p.tg[0], SPR.expW); ER.set(p.tg[1], SPR.expW); H.set(p.tg[2], SPR.expH);
+      fx.pinch = null;
+    } else {
+      const e = 0.5 - 0.5 * Math.cos(Math.PI * u);
+      [EL, ER, H].forEach((s, i) => { s.x = p.from[i] + (p.to[i] - p.from[i]) * e; s.v = 0; s.t = s.x; });
+    }
+  }
+  const n = Math.max(1, Math.ceil(dt / (1 / 480))), h = dt / n;
+  for (let i = 0; i < n; i++) for (const s of SPRINGS) if (!fx.pinch || s === BX) s.step(h);
+
+  // split timeline (§6.3d): merged shape until 0.50 s, neck to 0.733 s, then two pieces
+  if (fx.split) {
+    const s = sim - fx.split.t0;
+    if (fx.split.phase === 'A' && s >= 0.5) {
+      const mr = ER.x;
+      ER.x = fx.split.mainR; ER.v = 0; ER.set(fx.split.mainR, SPR.coll);
+      BX.x = mr; BX.v = 0; BX.set(fx.split.bubbleT, SPR.coll);
+      fx.split.phase = 'B'; fx.bubbleAlive = true; render();
+    } else if (fx.split.phase === 'B' && s >= 0.733) fx.split.phase = 'C';
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+function draw() {
+  let b = 0;
+  if (fx.bulge) {
+    const s = sim - fx.bulge.t0;
+    b = fx.bulge.kind === 'split' ? bulgeSplit(s) : bulgeGrow(s);
+    if (s > 1.2) fx.bulge = null;
+  }
+  const hh = Math.max(1, H.x + b), top = TOP - b / 2;
+  const left = CX - EL.x, w = Math.max(1, EL.x + ER.x);
+  island.style.left = left.toFixed(2) + 'px';
+  island.style.top = top.toFixed(2) + 'px';
+  island.style.width = w.toFixed(2) + 'px';
+  island.style.height = hh.toFixed(2) + 'px';
+  island.style.borderRadius = Math.min(hh / 2, CARD_R).toFixed(2) + 'px';    // stadium when small, circular 67 when expanded
+  island.style.setProperty('--vo', clamp((hh - PILL_H) / 2, -6, 6).toFixed(2) + 'px');
+  // card content scales with the shape (§6.4)
+  if (main.card && main.slot) main.slot.style.scale = clamp(w / main.card.w, 0.3, 1.06).toFixed(4);
+
+  // bubble + neck
+  const cy = TOP + PILL_H / 2, mainRight = CX + ER.x;
+  let path = '';
+  if (fx.bubbleAlive) {
+    if (fx.leaving && BX.x <= ER.x + 1) { fx.bubbleAlive = false; fx.leaving = false; }
+  }
+  if (fx.bubbleAlive && !(fx.split && fx.split.phase === 'A')) {
+    let sq = 0;
+    if (fx.squash) { const s = sim - fx.squash.t0; sq = s < 0.4 ? -6 * Math.sin(Math.PI * s / 0.4) : 0; if (s >= 0.4) fx.squash = null; }
+    const bb = fx.split ? bulgeBubble(sim - fx.split.t0) : 0;
+    const bw = BUB_W + bb + sq, bh = PILL_H + bb + sq, bRight = CX + BX.x, bLeft = bRight - bw;
+    bubble.style.display = 'block';
+    bubble.style.width = bw.toFixed(2) + 'px'; bubble.style.height = bh.toFixed(2) + 'px';
+    bubble.style.borderRadius = (bh / 2).toFixed(2) + 'px';
+    bubble.style.transform = `translate(${bLeft.toFixed(2)}px, ${(cy - bh / 2).toFixed(2)}px)`;
+    // neck: from the pill's end-circle centre to the bubble's left circle centre
+    let fN = -1;
+    if (fx.split && fx.split.phase === 'B') fN = neckAt(sim - fx.split.t0);
+    else if (fx.leaving) { const gap = bLeft - mainRight; if (gap < 14) fN = gap <= 0 ? 1 : 1 - 0.68 * gap / 14; }
+    if (fN > 0 && hh < PILL_H + 24) {
+      const x0 = mainRight - hh / 2, x1 = bLeft + bh / 2;
+      if (x1 > x0 + 1) {
+        const xm = (x0 + x1) / 2, q = (x1 - x0) / 4, nh = fN * Math.min(hh, bh) / 2;
+        const P = (x, y) => x.toFixed(2) + ' ' + y.toFixed(2);
+        path = `M${P(x0, cy - hh / 2)}C${P(x0 + q, cy - hh / 2)} ${P(xm - q, cy - nh)} ${P(xm, cy - nh)}C${P(xm + q, cy - nh)} ${P(x1 - q, cy - bh / 2)} ${P(x1, cy - bh / 2)}`
+          + `L${P(x1, cy + bh / 2)}C${P(x1 - q, cy + bh / 2)} ${P(xm + q, cy + nh)} ${P(xm, cy + nh)}C${P(xm - q, cy + nh)} ${P(x0 + q, cy + hh / 2)} ${P(x0, cy + hh / 2)}Z`;
+      }
+    }
+  } else bubble.style.display = 'none';
+  neckPath.setAttribute('d', path);
+}
+
+/* =================== actions =================== */
+let ovTimer = null, tourTimer = null, pressTimer = null, longFired = false;
+const T = ms => ms * SLOW;
+function collapseExpanded() { const d = DEFS[app.base.kind]; if (d && d.ret) app.base = { kind: app.base.ret || d.ret }; }
+function overlay(kind, ms, after) {
+  clearTimeout(ovTimer);
+  collapseExpanded();
+  app.overlay = { kind }; app.caption = null; app.forceHover = false;
+  render();
+  ovTimer = setTimeout(() => { app.overlay = null; if (after) after(); render(); }, T(ms));
+}
+function setBase(kind, extra) {
+  clearTimeout(ovTimer); app.overlay = null; app.forceHover = false; app.caption = null;
+  app.base = Object.assign({ kind }, extra || {});
+  render();
+}
+let toastT = null;
+function toast(msg, ico) {
+  const el = $('#toast');
+  el.innerHTML = (ico || ICO.jump) + '<span>' + msg + '</span>';
+  el.classList.add('show'); clearTimeout(toastT);
+  toastT = setTimeout(() => el.classList.remove('show'), 1700);
+}
+const resetTimer = () => { app.timer.left = 754; app.timer.running = true; };
+
+function go(name, fromTour) {
+  if (!fromTour) stopTour();
+  switch (name) {
+    case 'idle': setBase('idle'); break;
+    case 'hover': setBase('idle'); app.forceHover = true; app.caption = 'hover'; render(); break;
+    case 'cc': setBase('cc', { ret: 'idle' }); break;
+    case 'music': setBase('music'); break;
+    case 'musicX': setBase('musicX', { ret: 'music' }); break;
+    case 'vol': if (app.overlay && app.overlay.kind === 'hudVol') app.vol = app.vol >= 0.95 ? 0.25 : Math.min(1, app.vol + 0.12); overlay('hudVol', 1500); break;
+    case 'bri': if (app.overlay && app.overlay.kind === 'hudBri') app.bri = app.bri >= 0.95 ? 0.3 : Math.min(1, app.bri + 0.12); overlay('hudBri', 1500); break;
+    case 'notif':
+      if (app.dnd) { toast('Silenced · Do Not Disturb is on', ICO.moon); break; }
+      overlay('notif', 5000); break;
+    case 'claude': overlay('claudeDrop', 4000, () => { if (!inSplitBase()) app.base = { kind: 'claudeNeed' }; }); break;
+    case 'claudeRun': setBase('claudeRun'); break;
+    case 'usage85': app.usageHigh = !app.usageHigh; if (shown() !== 'claudeRun') setBase('claudeRun'); else render(); break;
+    case 'timer': if (app.base.kind !== 'timerX') resetTimer(); setBase('timer'); break;
+    case 'timerX': if (app.base.kind !== 'timer') resetTimer(); setBase('timerX', { ret: 'timer' }); break;
+    case 'download': app.dl.p = 0.38; setBase('download'); break;
+    case 'charging': overlay('charging', 2600); break;
+    case 'privacy': {
+      const allOn = app.privacy.rec && app.privacy.mic && app.privacy.cam;
+      app.privacy = { rec: !allOn, mic: !allOn, cam: !allOn };
+      app.caption = allOn ? null : 'privacy'; render(); break;
+    }
+    case 'cam': case 'mic': case 'rec': app.privacy[name] = !app.privacy[name]; app.caption = dotCount() ? 'privacy' : null; render(); break;
+    case 'split': setBase('split'); break;
+    case 'attached': app.attached = !app.attached; if (!inSplitBase()) setBase('split'); else render(); break;
+    case 'swap': if (!inSplitBase()) { setBase('split'); setTimeout(swap, T(1300)); } else swap(); break;
+    case 'tour': app.tour ? stopTour() : startTour(); break;
+    case 'slow': app.slow = !app.slow; SLOW = app.slow ? 4 : 1; syncButtons(); break;
+  }
+}
+function swap() {
+  if (!fx.bubbleAlive || !fx.split || fx.split.phase === 'A') return;
+  const m = app.split.main; app.split.main = app.split.bubble; app.split.bubble = m;
+  fx.squash = { t0: sim };
+  render();
+}
+
+function onIslandClick() {
+  const k = shown();
+  if (app.overlay) {
+    if (k === 'notif') toast('Open Messages');
+    if (k === 'claudeDrop') toast('Jump to window · island · permission');
+    clearTimeout(ovTimer); const o = app.overlay; app.overlay = null;
+    if (o.kind === 'claudeDrop' && !inSplitBase()) app.base = { kind: 'claudeNeed' };
+    render(); return;
+  }
+  app.forceHover = false; app.caption = null;
+  const inSplit = inSplitBase();
+  switch (k) {
+    case 'idle': app.base = { kind: 'cc', ret: 'idle' }; break;
+    case 'music': case 'attMusic': app.base = { kind: 'musicX', ret: inSplit ? 'split' : 'music' }; break;
+    case 'timer': app.base = { kind: 'timerX', ret: 'timer' }; break;
+    case 'claudeNeed': toast('Jump to window · island · permission'); break;
+    case 'claudeRun': case 'attClaude': toast('Jump to window · island'); break;
+    case 'download': toast('Show in Files'); break;
+  }
+  render();
+}
+function collapse() {
+  app.forceHover = false;
+  if (app.overlay) { clearTimeout(ovTimer); const o = app.overlay; app.overlay = null; if (o.kind === 'claudeDrop' && !inSplitBase()) app.base = { kind: 'claudeNeed' }; render(); return; }
+  if (app.base.ret) app.base = { kind: app.base.ret };
+  app.caption = null;
+  render();
+}
+
+/* island pointer: hover, press, click, long press */
+island.addEventListener('pointerenter', () => { app.hover = true; render(); });
+island.addEventListener('pointerleave', () => { app.hover = false; if (app.press) { app.press = false; clearTimeout(pressTimer); } render(); });
+island.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const d = DEFS[shown()];
+  if (!d.pill) return;                       // cards handle their own controls
+  e.stopPropagation(); stopTour();
+  app.press = true; longFired = false; render();
+  pressTimer = setTimeout(() => { longFired = true; app.press = false; render(); toast('Open ' + d.app); }, 520);
+});
+island.addEventListener('pointerup', () => {
+  if (!app.press) return;
+  clearTimeout(pressTimer); app.press = false;
+  if (!longFired) onIslandClick(); else render();
+});
+island.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onIslandClick(); } });
+
+/* controls inside the cards */
+island.addEventListener('click', e => {
+  const tg = e.target.closest('[data-tg]'), act = e.target.closest('[data-act]'), ws = e.target.closest('[data-ws]');
+  if (tg) { app[tg.dataset.tg] = !app[tg.dataset.tg]; binds(); }
+  if (ws) { app.ws = +ws.dataset.ws; binds(); }
+  if (act) switch (act.dataset.act) {
+    case 'play': app.playing = !app.playing; binds(); break;
+    case 'prev': app.pos = 0; binds(); break;
+    case 'next': app.pos = 0; toast('Next track'); binds(); break;
+    case 'air': toast('Output · Speakers', ICO.air); break;
+    case 'lyrics': toast('Lyrics', ICO.lyr); break;
+    case 'lock': toast('Lock screen', ICO.lock); break;
+    case 'suspend': toast('Suspend', ICO.suspend); break;
+    case 'poweroff': toast('Power off…', ICO.power); break;
+    case 'tpause': app.timer.running = !app.timer.running; binds(); break;
+    case 'tcancel': app.base = { kind: 'idle' }; render(); toast('Timer cancelled', ICO.timer); break;
+  }
+});
+/* vertical sliders */
+island.addEventListener('pointerdown', e => {
+  const sl = e.target.closest('[data-sl]'); if (!sl) return;
+  e.preventDefault(); sl.setPointerCapture(e.pointerId);
+  const setV = ev => { const r = sl.getBoundingClientRect(); app[sl.dataset.sl] = clamp(1 - (ev.clientY - r.top) / r.height, 0, 1); binds(); };
+  setV(e);
+  const mv = ev => setV(ev), up = () => { sl.removeEventListener('pointermove', mv); sl.removeEventListener('pointerup', up); };
+  sl.addEventListener('pointermove', mv); sl.addEventListener('pointerup', up);
+});
+bubble.addEventListener('pointerdown', e => { e.stopPropagation(); stopTour(); swap(); });
+stage.addEventListener('pointerdown', e => { if (!island.contains(e.target) && !bubble.contains(e.target)) collapse(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') collapse(); });
+$('#controls').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
+
+function syncButtons() {
+  const active = app.caption === 'hover' ? 'hover' : ({ idle: 'idle', cc: 'cc', music: 'music', musicX: 'musicX', hudVol: 'vol', hudBri: 'bri', notif: 'notif',
+    claudeDrop: 'claude', claudeNeed: 'claude', claudeRun: 'claudeRun', timer: 'timer', timerX: 'timerX', download: 'download', charging: 'charging' })[shown()];
+  const split = inSplitBase() && !app.overlay;
+  document.querySelectorAll('.btn:not(.tog):not(.primary)').forEach(b => b.classList.toggle('on', split ? b.dataset.go === 'split' : b.dataset.go === active));
+  $('#tCam').classList.toggle('on', app.privacy.cam); $('#tMic').classList.toggle('on', app.privacy.mic); $('#tRec').classList.toggle('on', app.privacy.rec);
+  $('#tUsage').classList.toggle('on', app.usageHigh); $('#tSlow').classList.toggle('on', app.slow); $('#tAtt').classList.toggle('on', app.attached);
+  $('#tTour').classList.toggle('on', !!app.tour); $('#tTour').textContent = app.tour ? 'Stop tour' : 'Autoplay tour';
+}
+
+/* =================== tour =================== */
+const TOUR = [['idle', 2500], ['hover', 2500], ['cc', 2500], ['music', 2500], ['musicX', 2500], ['vol', 1250], ['vol', 1250], ['bri', 2500], ['notif', 2500],
+  ['claude', 5400], ['claudeRun', 2500], ['usage85', 2500], ['timer', 2500], ['timerX', 2500], ['download', 2500], ['charging', 2500],
+  ['privacy', 2500], ['split', 2500], ['swap', 2500], ['attached', 2500], ['end', 0]];
+function startTour() {
+  app.tour = { i: 0 }; app.usageHigh = false; app.attached = false; app.privacy = { rec: false, mic: false, cam: false };
+  const step = () => {
+    if (!app.tour) return;
+    const [name, ms] = TOUR[app.tour.i++];
+    if (name === 'end') { app.privacy = { rec: false, mic: false, cam: false }; app.usageHigh = false; app.attached = false; stopTour(); setBase('idle'); return; }
+    if (name === 'claudeRun') app.usageHigh = false;
+    go(name, true); syncButtons();
+    tourTimer = setTimeout(step, T(ms));
+  };
+  step();
+}
+function stopTour() { if (!app.tour) return; app.tour = null; clearTimeout(tourTimer); syncButtons(); }
+
+/* =================== clocks =================== */
+setInterval(() => {
+  if (app.timer.running && app.timer.left > 0) app.timer.left--;
+  if (app.playing) { app.pos++; if (app.pos >= app.dur) app.pos = 0; }
+  if (app.base.kind === 'download' && app.dl.p < 1) {
+    app.dl.p = Math.min(1, app.dl.p + 0.07);
+    if (app.dl.p >= 1) setTimeout(() => { if (app.base.kind === 'download') { app.base = { kind: 'idle' }; render(); } }, T(1400));
+  }
+  binds();
+}, 1000);
+
+/* test hook for the headless check */
+window.__demo = { go, app, fx, geo: () => ({ EL: EL.x, ER: ER.x, H: H.x, BX: BX.x, sim }), perf: () => ({ ...perf, fps: perf.frames / ((performance.now() - perf.t0) / 1000) }), resetPerf: () => { perf.frames = 0; perf.worst = 0; perf.t0 = performance.now(); } };
+
+render();
+requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+</script>
+</body>
+</html>

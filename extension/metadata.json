@@ -1,0 +1,9 @@
+{
+  "uuid": "island@christianafram.github.io",
+  "name": "GNOME Island",
+  "description": "A Dynamic Island for GNOME: music, volume and brightness, notifications, Claude sessions, timers, downloads, charging and privacy dots in one black pill that morphs.",
+  "shell-version": ["51"],
+  "settings-schema": "org.gnome.shell.extensions.island",
+  "url": "https://github.com/ChristianAfram/gnome-island",
+  "version-name": "0.2.0"
+}

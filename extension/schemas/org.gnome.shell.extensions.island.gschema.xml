@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.island" path="/org/gnome/shell/extensions/island/">
+    <!-- Top bar -->
+    <key name="hide-top-bar" type="b">
+      <default>true</default>
+      <summary>Hide the stock top bar on the desktop</summary>
+      <description>The island replaces the top bar; the stock bar slides in only in the overview.</description>
+    </key>
+
+    <!-- Content switches (each part can be turned off on its own) -->
+    <key name="replace-osd" type="b">
+      <default>true</default>
+      <summary>Show volume and brightness in the island instead of the stock OSD</summary>
+    </key>
+    <key name="notifications-in-island" type="b">
+      <default>true</default>
+      <summary>Show notifications in the island instead of the stock banners</summary>
+    </key>
+    <key name="agent-approvals" type="b">
+      <default>true</default>
+      <summary>Show Claude sessions, needs-you alerts and usage in the island</summary>
+    </key>
+
+    <!-- Login greeting -->
+    <key name="greeting-enabled" type="b">
+      <default>true</default>
+      <summary>Greet once after login</summary>
+    </key>
+    <key name="greeting-text" type="s">
+      <default>'hey Chris'</default>
+      <summary>Greeting text</summary>
+    </key>
+
+    <!-- Shortcuts -->
+    <key name="toggle-shortcut" type="as">
+      <default><![CDATA[['<Control><Alt>k']]]></default>
+      <summary>Toggle the expanded island</summary>
+    </key>
+    <key name="close-shortcut" type="as">
+      <default><![CDATA[['Escape']]]></default>
+      <summary>Close the expanded island (only bound while it is expanded)</summary>
+    </key>
+  </schema>
+</schemalist>

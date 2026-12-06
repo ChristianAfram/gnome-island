@@ -1,0 +1,291 @@
+/* GNOME Island: base rules (owner: CORE). The black shape is drawn in code (core/island.js), so the
+   pill and bubble themselves stay transparent here. Class prefix: island-. Font: Inter Display. */
+
+.island-root,
+.island-pill,
+.island-bubble {
+  background-color: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+
+.island-pill,
+.island-bubble {
+  font-family: "Inter Display", "Inter", sans-serif;
+  color: #ffffff;
+}
+
+/* Built-in fallback views (core/fallback-view.js) */
+.island-fallback-label {
+  font-family: "Inter Display", "Inter", sans-serif;
+  font-size: 22px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.island-fallback-greeting .island-fallback-label {
+  font-weight: 500;
+}
+
+.island-fallback-notification .island-fallback-label,
+.island-fallback-usage-alert .island-fallback-label,
+.island-fallback-timer-done .island-fallback-label,
+.island-fallback-claude-needs .island-fallback-label {
+  font-size: 17px;
+}
+
+.island-privacy-dot {
+  border-radius: 4px;
+  background-color: transparent;
+}
+.island-privacy-dot.island-privacy-screencast { background-color: #ff453a; }
+.island-privacy-dot.island-privacy-camera { background-color: #30d158; }
+.island-privacy-dot.island-privacy-mic { background-color: #ff9f0a; }
+
+/* ==== VIEWS rules below this line (owner: VIEWS) ==== */
+/* VIEWS BEGIN */
+/* Content views, ported from docs/mock.html (approved). Layout numbers: extension/views/metrics.js.
+   em letter-spacing of the mock converted to px (St). St has no line-height: views place text by the
+   mock's line boxes in code. */
+
+.island-view {
+  font-family: "Inter Display", "Inter", sans-serif;
+  color: #ffffff;
+}
+
+/* .clock: 22px 600 -0.01em, tabular */
+.island-clock {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.22px;
+  font-feature-settings: "tnum";
+  color: #ffffff;
+}
+
+/* greeting (not in the mock): set like the clock */
+.island-greeting {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.22px;
+  color: #ffffff;
+}
+
+/* .cmp .LT/.RT: 20px 600 -0.01em; .RT.num: 22px tabular */
+.island-pill-text {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  color: #ffffff;
+}
+.island-pill-num {
+  font-size: 22px;
+  letter-spacing: -0.22px;
+  font-feature-settings: "tnum";
+}
+.island-pill-num-20 {
+  font-size: 20px;
+  font-feature-settings: "tnum";
+}
+
+.island-orange { color: #ff9f0a; }
+.island-green { color: #30d158; }
+.island-red { color: #ff453a; }
+.island-coral { color: #d97757; }
+
+/* themed (symbolic) icons in the HUD follow the text colour */
+.island-hud-icon { color: #ffffff; }
+
+/* .art: placeholder under the cover (the mock's art gradient, pink -> violet); the cover is an St.Icon */
+.island-art {
+  background-gradient-direction: vertical;
+  background-gradient-start: #ff4f8b;
+  background-gradient-end: #4b2bb0;
+}
+
+/* .wave i: radius 2 (colours set per tint in code) */
+.island-wave-bar { border-radius: 2px; }
+
+/* .pulse: 12px orange dot + ping ring */
+.island-pulse {
+  background-color: #ff9f0a;
+  border-radius: 6px;
+}
+
+/* .rings: gap 8 */
+.island-rings { spacing: 8px; }
+.island-charging-row { spacing: 8px; }
+
+/* ---- cards 557 x 150 (.nt) ---- */
+.island-appicon { border-radius: 13px; }
+.island-appicon-msg { background-color: rgba(255, 255, 255, 0.14); }
+.island-appicon-claude,
+.island-appicon-timer { background-color: rgba(255, 159, 10, 0.16); }
+.island-appicon-claude-coral { background-color: rgba(217, 119, 87, 0.16); }
+.island-appicon-app { background-color: transparent; }
+
+/* .nt-top: 14px 500 dim, 18 tall */
+.island-card-app,
+.island-card-when {
+  font-size: 14px;
+  font-weight: 500;
+  color: rgba(235, 235, 245, 0.6);
+}
+.island-card-app.island-orange { color: #ff9f0a; }
+.island-card-app.island-red { color: #ff453a; }
+.island-card-app.island-coral { color: #d97757; }
+/* .nt-t: 19px 600 -0.01em */
+.island-card-title {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.19px;
+  color: #ffffff;
+}
+/* .nt-x: 16px, white-ish .78, two lines */
+.island-card-body {
+  font-size: 16px;
+  color: rgba(235, 235, 245, 0.78);
+}
+
+/* ---- music expanded (.mx) ---- */
+.island-mx-title {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.33px;
+  color: #ffffff;
+}
+.island-mx-artist {
+  font-size: 18px;
+  color: rgba(235, 235, 245, 0.6);
+}
+.island-mx-time {
+  font-size: 13px;
+  font-weight: 500;
+  font-feature-settings: "tnum";
+  color: rgba(235, 235, 245, 0.6);
+}
+.island-mx-time-end { text-align: right; }
+.island-mx-btn {
+  border-radius: 22px;
+  background-color: transparent;
+  padding: 0;
+}
+.island-mx-btn:hover { background-color: rgba(255, 255, 255, 0.09); }
+
+/* ---- timer expanded (.tx) ---- */
+.island-tx-btn {
+  border-radius: 32px;
+  padding: 0;
+}
+.island-tx-pause { background-color: rgba(255, 159, 10, 0.22); }
+.island-tx-cancel { background-color: rgba(255, 255, 255, 0.16); }
+.island-tx-label {
+  font-size: 16px;
+  font-weight: 600;
+  color: #ff9f0a;
+  text-align: right;
+}
+.island-tx-big {
+  font-size: 60px;
+  font-weight: 300;
+  letter-spacing: -1.2px;
+  font-feature-settings: "tnum";
+  color: #ff9f0a;
+  text-align: right;
+}
+
+/* charging / claude cards (not in the mock) */
+.island-charging-pct {
+  font-size: 34px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+}
+.island-ring-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(235, 235, 245, 0.6);
+  text-align: center;
+}
+.island-ring-value {
+  font-size: 14px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+  color: #ffffff;
+  text-align: center;
+}
+
+/* ---- control centre (.cc) ---- */
+.island-cc-tile {
+  background-color: #1c1c1e;
+  border-radius: 22px;
+}
+/* .cbtn: 56 round, white .14, blue when on */
+.island-cc-btn {
+  border-radius: 28px;
+  background-color: rgba(255, 255, 255, 0.14);
+  padding: 0;
+  transition-duration: 250ms;
+}
+.island-cc-btn.island-on { background-color: #0a84ff; }
+/* .rbtn: 36 round, white .14, .2 on hover */
+.island-cc-round {
+  border-radius: 18px;
+  background-color: rgba(255, 255, 255, 0.14);
+  padding: 0;
+  transition-duration: 200ms;
+}
+.island-cc-round:hover { background-color: rgba(255, 255, 255, 0.2); }
+.island-cc-more-small {
+  border-radius: 11px;
+  background-color: rgba(255, 255, 255, 0.14);
+  padding: 0;
+}
+/* .cal-h: 12.5px 700 0.07em uppercase red */
+.island-cal-head {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.875px;
+  color: #ff453a;
+}
+/* .cal-g .wd: 10.5px 600 dim2 */
+.island-cal-wd {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(235, 235, 245, 0.42);
+}
+/* .cal-g .dy: 12.5px 500; weekend .5; today: 23px red circle, 700 white */
+.island-cal-day {
+  font-size: 12.5px;
+  font-weight: 500;
+  font-feature-settings: "tnum";
+  color: #ffffff;
+}
+.island-cal-weekend { color: rgba(235, 235, 245, 0.5); }
+.island-cal-today {
+  background-color: #ff453a;
+  border-radius: 11.5px;
+}
+.island-cal-today-label {
+  font-weight: 700;
+  color: #ffffff;
+}
+/* .wsd b: 8px dots radius 4, white .3; current 24 wide white; gap 8 */
+.island-ws-row { spacing: 8px; }
+.island-ws-dot {
+  border-radius: 4px;
+  background-color: rgba(255, 255, 255, 0.3);
+}
+.island-ws-dot.island-ws-cur { background-color: #ffffff; }
+/* .ws .lb: 12.5px dim */
+.island-ws-label {
+  font-size: 12.5px;
+  color: rgba(235, 235, 245, 0.6);
+  text-align: center;
+}
+
+/* ---- privacy dots (.dots i): 9px; screencast red, mic orange, camera green ---- */
+.island-dot { border-radius: 4.5px; }
+.island-dot-screencast { background-color: #ff453a; }
+.island-dot-mic { background-color: #ff9f0a; }
+.island-dot-camera { background-color: #30d158; }
+/* VIEWS END */

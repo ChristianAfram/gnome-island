@@ -1,0 +1,8 @@
+{
+  "name": "gnome-island",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tools/run-tests.mjs"
+  }
+}
