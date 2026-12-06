@@ -190,8 +190,9 @@
   font-weight: 300;
   /* Mock: -.02em = -1.2px. St (libst _st_set_text_from_style) applies letter-spacing as (int)(value + 0.5) px, so
      -1.2px became 0 and the digits were about 7 px wider than the mock (measured on the real shell's 12:31). With
-     -2.5px St applies -2 px: the width of "12:34" lands within 1 px of the mock. */
-  letter-spacing: -2.5px;
+     -2.5px St applied -2 px and "12:31" came out 3 px narrower than the mock (150 vs 153, real shell 2026-12-06);
+     -1.5px gives -1 px per gap. */
+  letter-spacing: -1.5px;
   font-feature-settings: "tnum";
   color: #ff9f0a;
   text-align: right;

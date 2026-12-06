@@ -125,11 +125,11 @@ test('big timer digits: tabular figures, and the letter-spacing St really applie
     const mockPx = Number(mockGet('.tx .big', 'letter-spacing').replace(/em$/, '')) * px(mockGet('.tx .big', 'font-size'));
     const applied = stApplied(oursGet('.island-tx-big', 'letter-spacing'));
     assert.ok(applied < 0, 'St must really apply a negative spacing (an untruncated -1.2px became 0)');
-    // "12:34" in Inter Display Light 60 px with tnum: Pango (hinted advances) 172 px with 4 applied gaps (measured with
-    // gjs + PangoCairo); Chromium (font advances 170.8 px) with 5 gaps. Widths agree within 1.5 px.
-    const pango = 172 + 4 * applied;
-    const chromium = 170.8 + 5 * mockPx;
-    assert.ok(Math.abs(pango - chromium) <= 1.5, `pango ${pango} px vs mock ${chromium} px`);
+    assert.ok(mockPx < 0);
+    // Measured in a real headless gnome-shell 51.1 (2026-12-06), ink width of the expanded timer's "12:31" against the
+    // mock still (153 px): applied -2 px gave 150 px, applied -1 px gives 154 px. The gjs/PangoCairo advance model
+    // (172 + 4 x applied) had picked -2, so the real render wins.
+    assert.equal(applied, -1, 'St must apply -1 px (real shell: within 1 px of the mock)');
     for (const k of ['font-size', 'font-weight'])
         assert.equal(norm(oursGet('.island-tx-big', k)), norm(mockGet('.tx .big', k)));
 });
