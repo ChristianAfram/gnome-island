@@ -1,0 +1,22 @@
+{
+ "v": 1,
+ "claude": {
+  "running": 1,
+  "needs": [],
+  "usage5h": null,
+  "usageWeek": null,
+  "resetAt5h": null,
+  "resetAtWeek": null
+ },
+ "timers": [
+  {
+   "id": "t2",
+   "label": "eggs",
+   "endsAtMs": 0,
+   "pausedRemainingMs": 119980,
+   "totalMs": 120000,
+   "done": false
+  }
+ ],
+ "downloads": null
+}

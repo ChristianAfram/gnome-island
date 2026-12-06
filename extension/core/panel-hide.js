@@ -8,13 +8,19 @@
 // translation_y = -height moves it off screen. restore() re-tracks it with the stock params, so the layout
 // manager sets `visible` again, and only touches what is still ours.
 // Just Perfection's own settings are never touched; if it already moved the panel, we leave the panel alone.
+// Overview room (2026-12-06): the overview layout starts at the work area, which is y=0 without a strut, so the
+// slid-in panel would cover the search box. Like Just Perfection (API.js panelHide) we give the search entry's
+// parent (an St.Bin) a margin-top of the panel height, only while we hide the panel, and put the old inline
+// style back in restore(). If Just Perfection's 'no-panel' class is on uiGroup it already did this: no second offset.
 
 import Clutter from 'gi://Clutter';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {PANEL_SLIDE_MS} from '../lib/geometry.js';
 
 export const HIDDEN_TRACK = Object.freeze({affectsStruts: false, trackFullscreen: true});
+export const JP_NO_PANEL_CLASS = 'just-perfection-api-no-panel';
 export const STOCK_TRACK = Object.freeze({affectsStruts: true, trackFullscreen: true});
 
 // untrack (harmless when not tracked) then track with fresh params: never "re-track existing chrome actor".
@@ -42,6 +48,7 @@ export class PanelHide {
         this._saved = null;
         this._handles = [];
         this._inOverview = false;
+        this._room = null;
     }
 
     get hidden() {
@@ -64,6 +71,7 @@ export class PanelHide {
         pb.remove_all_transitions();
         pb.translation_y = this._target();
         pb.reactive = this._inOverview ? this._saved.reactive : false;
+        this._applyRoom();
 
         const r = this._reg;
         this._handles.push(
@@ -86,6 +94,55 @@ export class PanelHide {
         const pb = Main.layoutManager.panelBox;
         pb.remove_all_transitions();
         pb.translation_y = this._target();
+        this._applyRoom();
+    }
+
+    // Room for the panel at the top of the overview: margin-top on the search entry's parent.
+    _applyRoom() {
+        try {
+            const bin = Main.overview.searchEntry?.get_parent();
+            if (!bin)
+                return;
+            if (Main.layoutManager.uiGroup.has_style_class_name?.(JP_NO_PANEL_CLASS))
+                return this._releaseRoom();
+            const height = Main.panel?.height ?? Main.layoutManager.panelBox.height;
+            let scale = 1;
+            try {
+                scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
+            } catch (e) { /* no theme context: unscaled */ }
+            const margin = `margin-top: ${Math.round(height / scale)}px;`;
+            if (this._room && this._room.bin === bin) {
+                if (this._room.margin === margin) {
+                    if (bin.style !== this._room.ours)
+                        bin.style = this._room.ours;
+                    return;
+                }
+                this._room.margin = margin;
+                this._room.ours = `${this._room.old ?? ''} ${margin}`.trim();
+                bin.style = this._room.ours;
+                return;
+            }
+            this._releaseRoom();
+            const old = bin.style ?? null;
+            const ours = `${old ?? ''} ${margin}`.trim();
+            this._room = {bin, old, ours, margin};
+            bin.style = ours;
+        } catch (e) {
+            this._log('overview room:', e?.message);
+        }
+    }
+
+    _releaseRoom() {
+        const room = this._room;
+        this._room = null;
+        if (!room)
+            return;
+        try {
+            if (room.bin.style === room.ours)
+                room.bin.style = room.old;
+        } catch (e) {
+            this._log('overview room restore:', e?.message);
+        }
     }
 
     _slide(showing) {
@@ -110,6 +167,7 @@ export class PanelHide {
         for (const h of this._handles)
             this._reg.disconnect(h);
         this._handles = [];
+        this._releaseRoom();
         const lm = Main.layoutManager;
         const pb = lm.panelBox;
         if (!pb)

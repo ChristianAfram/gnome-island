@@ -47,9 +47,9 @@ echo "install: copied to $dest and compiled the schema."
 
 # Rust helper: build, then copy the binary and the unit file. Nothing is enabled or started.
 if [ "${ISLAND_SKIP_HELPER:-0}" = 1 ]; then
-	echo "install: ISLAND_SKIP_HELPER=1, Rust helper skipped (the GJS helper in the extension folder stays)."
+	echo "install: ISLAND_SKIP_HELPER=1, Rust helper skipped."
 elif [ "${ISLAND_SKIP_BUILD:-0}" != 1 ] && ! command -v cargo >/dev/null; then
-	echo "install: cargo not found, Rust helper not built (the GJS helper in the extension folder stays)."
+	echo "install: cargo not found, Rust helper not built."
 else
 	built="${ISLAND_HELPER_BIN:-$here/helper-rs/target/release/island-helper}"
 	if [ "${ISLAND_SKIP_BUILD:-0}" != 1 ]; then

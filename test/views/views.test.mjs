@@ -275,7 +275,7 @@ test('cards: notification, usage alert, timer done, claude needs you', () => {
     const body = byClass(n.actor, 'island-card-body')[0];
     assert.equal(body.clutter_text.line_wrap, true);
     assert.equal(body.clutter_text.ellipsize, 3);
-    assert.equal(body.style, 'max-height: 39px;');
+    assert.match(body.style, /^max-height: 40px;margin: [\d.]+px 0px 0px 0px;$/, 'max-height kept, margins as inline CSS (St 51 resets margin_*)');
     n.destroy();
 
     const u = build('usage-alert', 'drop');

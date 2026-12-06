@@ -8,7 +8,7 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {validateHelperView} from '../lib/view-model.js';
-import {crossings} from '../helper/lib-usage.js'; // the helper's own pure 80 / 95 % crossing detector
+import {crossings} from '../lib/usage-alerts.js'; // pure 80 / 95 % crossing detector
 import {Tracker, logError, newProxy, proxyCall, readTextAsync, safeEmit} from './util.js';
 
 export const BUS_NAME = 'dev.island.Helper';
@@ -288,7 +288,7 @@ export class HelperClient {
 		this._set('claude', hasClaude ? {running: c.running ?? 0, usage5h: c.usage5h ?? null, usageWeek: c.usageWeek ?? null,
 			resetAt5h: c.resetAt5h ?? null, resetAtWeek: c.resetAtWeek ?? null} : null);
 
-		// 80 / 95 % crossings: computed here from the usage in the view, with the helper's own pure crossings().
+		// 80 / 95 % crossings: computed here from the usage in the view, with the pure crossings().
 		// A stale file arrives as nulls (no usage): the state is kept and nothing is decided.
 		if (c.usage5h != null || c.usageWeek != null) {
 			const res = crossings(this._crossState, {ok: true, stale: false, five: c.usage5h ?? null, week: c.usageWeek ?? null,

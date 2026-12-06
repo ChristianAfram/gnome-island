@@ -27,4 +27,6 @@ class Bin extends Widget { set_child(c) { if (this.child) { this.remove_child(th
 class Button extends Bin {}
 class Icon extends Widget {}
 class BoxLayout extends Widget {}
-export default {Widget, DrawingArea, Label, Bin, Button, Icon, BoxLayout, Align: {START: 0, MIDDLE: 1, END: 2}};
+const themeContext = {scale_factor: 1};
+const ThemeContext = {get_for_stage: () => themeContext, _ctx: themeContext};
+export default {ThemeContext, Widget, DrawingArea, Label, Bin, Button, Icon, BoxLayout, Align: {START: 0, MIDDLE: 1, END: 2}};

@@ -27,7 +27,7 @@ export class HudView extends BaseView {
             slot.add_child(this._icon);
             this._bar = drawingArea('island-hud-bar', 1, HBAR.h, (cr, w, h) => drawBar(cr, w, h, this._shown, 0.22));
             const holder = binBox('island-hud-track', {x_expand: true, x_align: Clutter.ActorAlign.FILL,
-                y_align: Clutter.ActorAlign.START});
+                y_expand: true, y_align: Clutter.ActorAlign.START});
             holder.set_height(HBAR.h);
             margins(holder, {left: HBAR.left, right: HBAR.right, top: HBAR.top});
             this._bar.x_expand = true;

@@ -120,6 +120,62 @@ test('panel-hide: hides off screen without strut, slides in for the overview, re
 	assert.equal(leftovers().connections, 0);
 });
 
+test('panel-hide: overview gets room for the panel (margin on the search entry parent), restored exactly', () => {
+	reset();
+	const bin = Main.overview.searchBin;
+	bin.style = 'padding: 2px;';
+	const reg = new Registry({log: quiet});
+	const ph = new PanelHide(reg, {log: quiet});
+	ph.hide();
+	assert.equal(Main.overview.searchEntry.get_parent(), bin);
+	assert.equal(bin.style, 'padding: 2px; margin-top: 32px;');
+	Main.panel.height = 40;
+	Main.layoutManager.panelBox.height = 40;
+	Main.layoutManager.panelBox.emit('notify::height');
+	assert.equal(bin.style, 'padding: 2px; margin-top: 40px;', 'follows the panel height, no stacking');
+	St.ThemeContext._ctx.scale_factor = 2;
+	Main.layoutManager.emit('monitors-changed');
+	assert.equal(bin.style, 'padding: 2px; margin-top: 20px;', 'css pixels: scaled height / scale factor');
+	St.ThemeContext._ctx.scale_factor = 1;
+	Main.panel.height = 32;
+	Main.layoutManager.panelBox.height = 32;
+	ph.restore();
+	assert.equal(bin.style, 'padding: 2px;', 'old inline style back');
+	assert.equal(ph.restore(), false);
+	assert.equal(bin.style, 'padding: 2px;');
+	reg.dispose();
+	assert.equal(leftovers().connections, 0);
+});
+
+test('panel-hide: no style before -> null after; a style set by someone else meanwhile is left alone', () => {
+	reset();
+	const bin = Main.overview.searchBin;
+	const reg = new Registry({log: quiet});
+	const ph = new PanelHide(reg, {log: quiet});
+	ph.hide();
+	assert.equal(bin.style, 'margin-top: 32px;');
+	ph.restore();
+	assert.ok(bin.style == null, 'no inline style left behind');
+	ph.hide();
+	bin.style = 'margin-top: 15px;';
+	ph.restore();
+	assert.equal(bin.style, 'margin-top: 15px;', 'not ours any more: left alone');
+	reg.dispose();
+});
+
+test('panel-hide: Just Perfection no-panel class on uiGroup means no second offset', () => {
+	reset();
+	const bin = Main.overview.searchBin;
+	Main.layoutManager.uiGroup.add_style_class_name('just-perfection-api-no-panel');
+	const reg = new Registry({log: quiet});
+	const ph = new PanelHide(reg, {log: quiet});
+	ph.hide();
+	assert.ok(bin.style == null, 'JP already made room: we add nothing');
+	ph.restore();
+	assert.ok(bin.style == null);
+	reg.dispose();
+});
+
 test('panel-hide: restore via dispose; works when hidden during the overview', () => {
 	reset();
 	const before = panelSnapshot();
@@ -399,7 +455,7 @@ test('morph: compact -> expanded pinches toward idle for 333 ms, then springs ou
 		peakW = Math.max(peakW, mm.shape.w);
 	});
 	assert.ok(Math.abs(pinchEnd - 0.333) < 0.01, `pinch ended at ${pinchEnd}`);
-	assert.ok(minW <= 191, `pinched to ${minW}`);
+	assert.ok(minW > 222 && minW < 227, `pinched to ${minW} (mock: 79 % of the way to idle, 354 -> ~224)`);
 	const over = (peakW - 557) / (557 - 190);
 	assert.ok(over > 0.02 && over < 0.06, `overshoot ${over}`);
 	assert.deepEqual([m.shape.w, m.shape.h, m.shape.r], [557, 240, 67]);

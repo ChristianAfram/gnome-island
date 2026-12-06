@@ -49,7 +49,9 @@ export function multiLabel(styleClass, lineH, lines, props = {}) {
     l.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
     l.clutter_text.ellipsize = Pango.EllipsizeMode.END;
     // St has no line clamp: the max height cuts the wrapped text and ClutterText ellipsizes the last line.
-    l.set_style(`max-height: ${Math.ceil(lineH * lines)}px;`);
+    // Pango rounds every line up to whole pixels (Inter Display 16 px: 20, not 19.36): clamp per rounded line, or the
+    // last line that should fit is ellipsized away (seen in a real shell: the 2-line body showed 1 line)
+    l.set_style(`max-height: ${Math.ceil(lineH) * lines}px;`);
     l._maxLines = lines;
     return l;
 }
@@ -88,12 +90,19 @@ export function textAt(l, x, lineTop, w, lineH, px) {
     return l;
 }
 
-/** Set an actor's margins (BinLayout honours them): {top, right, bottom, left}. */
-export function margins(actor, {top = 0, right = 0, bottom = 0, left = 0} = {}) {
-    actor.margin_top = top;
-    actor.margin_right = right;
-    actor.margin_bottom = bottom;
-    actor.margin_left = left;
+/**
+ * Set an actor's margins (BinLayout honours them): {top, right, bottom, left}; sides not given keep their value.
+ * St (GNOME 51) resets margin_* to the CSS margin on every style recompute (seen in a real headless shell: the HUD
+ * bar and the music slots lost their insets after a hover), so St widgets also get them as inline CSS.
+ */
+export function margins(actor, m = {}) {
+    const v = actor._islandMargins = {top: 0, right: 0, bottom: 0, left: 0, ...actor._islandMargins, ...m};
+    for (const k of ['top', 'right', 'bottom', 'left'])
+        actor[`margin_${k}`] = v[k];
+    if (typeof actor.set_style === 'function') {
+        const base = String((typeof actor.get_style === 'function' ? actor.get_style() : actor.style) ?? '');
+        actor.set_style(`${base.replace(/margin:[^;]*;\s*/g, '')}margin: ${v.top}px ${v.right}px ${v.bottom}px ${v.left}px;`);
+    }
     return actor;
 }
 
@@ -177,6 +186,8 @@ export class FrameClock {
         this._onFrame = onFrame;
         this._t0 = 0;
         this._tl = new Clutter.Timeline({actor, duration: 1000, repeat_count: -1});
+        // the shell's own shutdown destroys the stage without disable(): stop before the children are disposed
+        actor.connect('destroy', () => this.destroy());
         this._id = this._tl.connect('new-frame', () => {
             try {
                 this._onFrame(GLib.get_monotonic_time() / 1000 - this._t0);
@@ -343,12 +354,13 @@ export class BaseView {
 }
 
 // ---------------------------------------------------------------- compact pill slots (mock .cmp)
+// St 51's BinLayout centres a child that does not expand, whatever its x_align: slots set x_expand/y_expand.
 // The root of a compact view is a BinLayout box the size of the whole pill (CORE sizes it, hover included),
 // so slots anchored to the ends stay at the mock's insets at any size.
 
 /** 32x32 box at the leading end (.L: left 12, top 12). */
 export function leadSlot(root, styleClass = 'island-slot-lead', inset = 12, box = 32) {
-    const s = binBox(styleClass, {x_align: Clutter.ActorAlign.START, y_align: Clutter.ActorAlign.START});
+    const s = binBox(styleClass, {x_align: Clutter.ActorAlign.START, y_align: Clutter.ActorAlign.START, x_expand: true, y_expand: true});
     s.set_size(box, box);
     margins(s, {left: inset, top: (56 - box) / 2});
     root.add_child(s);
@@ -357,7 +369,7 @@ export function leadSlot(root, styleClass = 'island-slot-lead', inset = 12, box 
 
 /** 32x32 box at the trailing end (.R: right 12, top 12). */
 export function trailSlot(root, styleClass = 'island-slot-trail', inset = 12, box = 32) {
-    const s = binBox(styleClass, {x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.START});
+    const s = binBox(styleClass, {x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.START, x_expand: true, y_expand: true});
     s.set_size(box, box);
     margins(s, {right: inset, top: (56 - box) / 2});
     root.add_child(s);
@@ -368,10 +380,8 @@ export function trailSlot(root, styleClass = 'island-slot-trail', inset = 12, bo
 export function endText(root, actor, end, inset = 22) {
     actor.x_align = end === 'lead' ? Clutter.ActorAlign.START : Clutter.ActorAlign.END;
     actor.y_align = Clutter.ActorAlign.CENTER;
-    if (end === 'lead')
-        actor.margin_left = inset;
-    else
-        actor.margin_right = inset;
+    actor.x_expand = true;   // St 51's BinLayout ignores START/END unless the child expands
+    margins(actor, end === 'lead' ? {left: inset} : {right: inset});
     root.add_child(actor);
     return actor;
 }

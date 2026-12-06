@@ -1,0 +1,12 @@
+{
+ "idle": 1796577271099,
+ "claude-running": 1796577274037,
+ "needs-you": 1796577274160,
+ "timer-running": 1796577274319,
+ "timers-running-and-paused": 1796577274387,
+ "timer-paused": 1796577274434,
+ "timer-done": 1796577276562,
+ "usage": 1796577291552,
+ "usage-stale": 1796577291598,
+ "downloads": 1796577291643
+}

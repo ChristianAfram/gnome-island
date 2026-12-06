@@ -1,0 +1,13 @@
+{
+ "v": 1,
+ "claude": {
+  "running": 1,
+  "needs": [],
+  "usage5h": 41.5,
+  "usageWeek": 12,
+  "resetAt5h": 1796580891000,
+  "resetAtWeek": 1796663691000
+ },
+ "timers": [],
+ "downloads": null
+}

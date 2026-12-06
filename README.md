@@ -41,7 +41,7 @@ Fullscreen apps hide it completely; alerts wait until you leave fullscreen. In t
 ## How it's built
 
 - **Extension** (`extension/`): draws and animates the island. A custom spring solver drives the morphs (Clutter has no spring easing). Sources read MPRIS, the OSD, the message tray, UPower, the camera and mic monitors and the screencast state. Every handler is guarded, `disable()` restores everything, and there is no `pushModal`.
-- **Helper** (`helper-rs/`): a small Rust user service on the session bus (zbus). It reports Claude Code sessions and "needs you" events (through a Claude Code hook, in about 60 ms), usage limits, downloads and timers. It uses 4.4 MB of RAM and 0.2 % CPU when idle. `island-helper ctl timer 10m "tea"` starts a timer from the terminal. The earlier GJS helper in `extension/helper/` passes the same D-Bus test suite.
+- **Helper** (`helper-rs/`): a small Rust user service on the session bus (zbus). It reports Claude Code sessions and "needs you" events (through a Claude Code hook, in about 60 ms), usage limits, downloads and timers. It uses 4.4 MB of RAM and 0.2 % CPU when idle. `island-helper ctl timer 10m "tea"` starts a timer from the terminal.
 - **Geometry and motion**: [`docs/reference.md`](docs/reference.md), section 6. Sizes and springs were measured from Apple's WWDC23 footage; the expanded width matches Apple's published 371 pt to within 0.04 pt.
 - **GNOME internals** this relies on: [`docs/shell-internals.md`](docs/shell-internals.md).
 

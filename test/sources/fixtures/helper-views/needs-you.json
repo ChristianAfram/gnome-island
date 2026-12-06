@@ -1,0 +1,21 @@
+{
+ "v": 1,
+ "claude": {
+  "running": 1,
+  "needs": [
+   {
+    "sessionId": "capture-session-1",
+    "message": "Claude needs your permission to use Bash",
+    "project": "island",
+    "pid": 49959,
+    "sinceMs": 1796577274063
+   }
+  ],
+  "usage5h": null,
+  "usageWeek": null,
+  "resetAt5h": null,
+  "resetAtWeek": null
+ },
+ "timers": [],
+ "downloads": null
+}

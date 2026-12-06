@@ -96,7 +96,7 @@ export class ClaudeView extends BaseView {
         } else {
             leadSlot(this._root).add_child(glyph('claude-coral', GLYPH.claude));
             const box = new St.BoxLayout({style_class: 'island-rings', x_align: Clutter.ActorAlign.END,
-                y_align: Clutter.ActorAlign.START});
+                y_align: Clutter.ActorAlign.START, x_expand: true, y_expand: true});
             margins(box, {right: RINGS.right, top: RINGS.top});
             this._rings = [ring(RINGS.size, () => this._u5), ring(RINGS.size, () => this._uw)];
             for (const r of this._rings)

@@ -20,9 +20,8 @@ extension/                     # the whole install folder (copied as the uuid)
   sources/      shell-side data sources (owner: SOURCES)
     mpris.js osd.js notifications.js privacy.js power.js helper-client.js
     control.js (system actions, wifi, bluetooth, dnd, volume, brightness, workspaces, stock QS fallback)
-  helper/       user service, GJS (owner: HELPER)
-    island-helper.js  claude.js  usage.js  downloads.js  timers.js
-    island-hook.sh  island-ctl.js  island-helper.service
+  helper/       Claude Code hook only (the GJS helper was replaced by helper-rs/, a Rust user service)
+    island-hook.sh  HOOKS.md
 test/          node fake-shell harness (ported from ~/Projects/clawd-pill/test/fakes) + unit tests
 tools/         syntax-check.mjs, install.sh (stage 1 only), check-live.sh
 package.json   "npm test" runs everything
@@ -79,15 +78,15 @@ Each view: `class XView { constructor(ctx); get actor(); preferredSize(mode) -> 
 - `core/input.js`: hover, click, long press, Esc, click-outside via a captured stage event while expanded (no pushModal, no grab; use `global.stage.connect('captured-event')` only while expanded and disconnect on close).
 - Rendering is coalesced: at most one layout pass per 100 ms for data changes; morph frames are separate.
 
-## Helper (helper/, GJS service)
+## Helper (helper-rs/, Rust service; the GJS helper in helper/ was replaced and removed)
 - Bus name `dev.island.Helper`, path `/dev/island/Helper`, interface `dev.island.Helper`: method `GetView() -> s`, method `Command(s json) -> s`, signal `ViewChanged(s json)` emitted at most every 250 ms, only on change.
 - View JSON: `{v:1, claude:{running, needs:[{sessionId,message,project,pid,sinceMs}], usage5h, usageWeek, resetAt5h, resetAtWeek}, timers:[...], downloads:{name,bytes,rate,active}|null}`.
 - Claude needs-you: from Claude Code hooks. `island-hook.sh` (installed by phase 9 into `~/.claude/settings.json` hooks ONLY with the owner present) writes one small JSON event into `$XDG_RUNTIME_DIR/island/claude/<session_id>.json` (atomic rename): Notification hook -> `needs`, UserPromptSubmit / PreToolUse / PostToolUse / Stop / SessionEnd -> `clear`. Helper watches the folder (Gio.FileMonitor) so needs-you shows within 2 s. Stale entries (pid gone) expire.
 - Running sessions: /proc scan ported from `~/Projects/clawd-pill/extension/helper/clawd-helper.mjs` (comm + argv[0] check), every 3 s. Usage: `~/.claude/usage/latest.json` (format: see clawd-pill `lib/model.js parseUsage`).
 - Downloads: watch `~/Downloads` for `*.part` / `*.crdownload`, size growth per second.
 - Timers: state in memory + persisted to `$XDG_RUNTIME_DIR/island/timers.json` so a helper restart keeps them; commands via `Command`.
-- `island-ctl.js timer 10m "tea"` CLI for the owner. Read-only to the rest of the system, never network, never kills.
-- `island-helper.service`: user unit, `Restart=on-failure`, `ExecStart=/usr/bin/gjs -m %h/.local/share/gnome-shell/extensions/island@christianafram.github.io/helper/island-helper.js`.
+- `island-helper ctl timer 10m "tea"` CLI for the owner (replaced island-ctl.js). Read-only to the rest of the system, never network, never kills.
+- `helper-rs/island-helper.service`: user unit, `Restart=on-failure`, `ExecStart=%h/.local/bin/island-helper` (replaced the GJS helper and its unit; the old GJS helper was removed 2026-12-06).
 
 ## Safety rules (all owners)
 - No blocking calls in the shell (no `*_sync` file/DBus/spawn in extension code). No pushModal. No markup from untrusted strings. Bound every incoming string.
@@ -99,7 +98,7 @@ Each view: `class XView { constructor(ctx); get actor(); preferredSize(mode) -> 
 - Command JSON: `{"cmd":"timer.start","ms":N,"label":"x"}` (args flat or in `args`); reply `{ok, id?, error?}`. Commands: timer.start / timer.pause / timer.resume / timer.cancel {id}, claude.clear {sessionId}.
 - `sinceMs`, `endsAtMs`, `resetAt5h`, `resetAtWeek` are absolute epoch ms. Paused timer: `endsAtMs: 0` + `pausedRemainingMs`. Finished timer stays 15 s with `done: true` (show "Timer done" drop-in once per id).
 - Usage fields null when `~/.claude/usage/latest.json` is older than 15 min.
-- 80/95 % alerts are NOT in the view: SOURCES computes them with `crossings()` from `extension/helper/lib-usage.js` (pure).
+- 80/95 % alerts are NOT in the view: SOURCES computes them with `crossings()` from `extension/lib/usage-alerts.js` (pure; replaced the GJS helper's lib-usage.js, now helper-rs/).
 - Test on a private bus needs `GIO_USE_VFS=local`.
 
 ## Core wiring (as built) (CORE, 2026-12-06)
@@ -115,7 +114,7 @@ Numbers: `extension/lib/geometry.js` now holds the MEASURED values of docs/refer
 - Top bar (as built after review): panelBox is re-tracked with `{affectsStruts:false, trackFullscreen:true}` (not left untracked), kept off screen with translation_y on the desktop, slid in for the overview; restore re-tracks the stock `{affectsStruts:true, trackFullscreen:true}`.
 - enable() failure: any throw runs disable() on the half-built state and rethrows. Settings keys are checked with `settings_schema.has_key()`; a missing key uses its default (logged once), a missing shortcut key binds nothing. Shortcuts use `Meta.KeyBindingFlags.IGNORE_AUTOREPEAT`; `toggle-shortcut` is NORMAL mode only and ignored while the overview is visible.
 - Install stage 1: `tools/install.sh` (target overridable with `ISLAND_INSTALL_DIR`, backups `ISLAND_BACKUP_DIR`) copies extension/ and compiles the schema; it enables nothing.
-- Tests: `npm test` = `node tools/run-tests.mjs` (every test/<owner>/ node suite with its own fakes, every test/**/*.gjs.js, helper service tests on a private bus, syntax check). `tools/check-live.sh` = read-only live snapshot.
+- Tests: `npm test` = `node tools/run-tests.mjs` (every test/<owner>/ node suite with its own fakes, every test/**/*.gjs.js, the Rust helper service test on a private bus, syntax check). `tools/check-live.sh` = read-only live snapshot.
 
 ## Integration (as built, 2026-12-06)
 - Privacy dots (mock `.dots` + `render()`): numbers in `lib/geometry.js` (`DOTS`, `DOTS_CARD`, `withPrivacy`, `dotsPlace`, `dotsHeaderInset`). The privacy view (`overlay` mode) lays out its 9 px dots from x 0, gap 5, order screencast, mic, camera, and pops a new dot in (scale .2 -> 1, 500 ms); CORE sizes its actor to the dots' width x 9. Pill (idle, compact, greeting): box right edge 20 px from the shape's right end, centre y 28 + clamp((h - 56) / 2, -6, 6); the shape widens by dotsW + 16 on the trailing side (both sides for the idle clock, which stays centred) while the content keeps its un-widened size and place. Cards: header row per kind `[centreY, right]`: control centre [65.5, 42], music [68, 30], timer [43, 30], notification [39.5, 30], claude-needs [50.5, 30], others as notification; cards do not widen. Moves between places in 420 ms with cubic-bezier(.23,1,.32,1). CORE calls the optional view hook `setPrivacyInset(px)` (px = dotsW + 12, 0 without dots) on the main view: notification-style cards move the time, music expanded moves the waveform and narrows the title column, timer expanded ends its label px further left.

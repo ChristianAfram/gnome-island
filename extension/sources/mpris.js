@@ -9,6 +9,9 @@ import Shell from 'gi://Shell';
 import {Tracker, clip, dbusCall, logError, newProxy, proxyCall, unpackAll, safeEmit} from './util.js';
 import {TintLoader, artKind} from './tint.js';
 
+// A player that quits between a position poll and its reply is normal, not an error (a real shell logged it as CRITICAL).
+const positionError = error => /ServiceUnknown|NameHasNoOwner/.test(String(error?.message ?? error)) || logError('mpris position', error);
+
 const PREFIX = 'org.mpris.MediaPlayer2.';
 const PATH = '/org/mpris/MediaPlayer2';
 const PLAYER_IFACE = 'org.mpris.MediaPlayer2.Player';
@@ -119,7 +122,7 @@ export class MprisSource {
 		this._tracker.interval(POSITION_RESYNC_MS, () => {
 			const p = this._current;
 			if (p && p.status === 'Playing') {
-				this._fetchPosition(p).catch(error => logError('mpris position', error));
+				this._fetchPosition(p).catch(positionError);
 			}
 		});
 	}
@@ -193,7 +196,7 @@ export class MprisSource {
 		this._read(p, false);
 		this._loadRoot(p).catch(error => logError('mpris root', error));
 		this._refresh(false);
-		this._fetchPosition(p).catch(error => logError('mpris position', error));
+		this._fetchPosition(p).catch(positionError);
 	}
 
 	async _loadRoot(p) {
@@ -267,7 +270,7 @@ export class MprisSource {
 			const changed = this._read(p, true);
 			this._refresh(changed);
 			if (changed) {
-				this._fetchPosition(p).catch(error => logError('mpris position', error));
+				this._fetchPosition(p).catch(positionError);
 			}
 		} catch (error) {
 			logError('mpris props', error);

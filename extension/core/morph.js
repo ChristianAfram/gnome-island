@@ -23,12 +23,20 @@ import {
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 const clamp01 = v => Math.min(1, Math.max(0, v));
 const smooth = t => t * t * (3 - 2 * t);
-const IDLE_SHAPE = Object.freeze({lead: 0, trail: 0, h: IDLE.h, r: IDLE.r});
 
 export function toShape(size) {
     const lead = finite(size.lead) ? size.lead : (size.w - IDLE.w) / 2;
     const trail = finite(size.trail) ? size.trail : size.w - IDLE.w - lead;
     return {lead, trail, h: size.h, r: Math.min(size.r, size.h / 2)};
+}
+
+// Apple contracts ~79 % of the way toward idle, not all the way (220 -> 145 pt with idle at 126, docs/reference.md §6.3b),
+// exactly as the approved mock's pinchTo() does.
+const PINCH_DEPTH = 0.79;
+function pinchShape(f) {
+    const side = e => e > 5 ? e * (1 - PINCH_DEPTH) : -0.08 * IDLE.w / 2;
+    const h = f.h > IDLE.h + 4 ? f.h - PINCH_DEPTH * (f.h - IDLE.h) : IDLE.h;
+    return {lead: side(f.lead), trail: side(f.trail), h, r: Math.min(f.r - PINCH_DEPTH * (f.r - IDLE.r), h / 2)};
 }
 
 const isIdleShape = s => s.lead + s.trail <= 1 && Math.abs(s.h - IDLE.h) <= 1;
@@ -113,9 +121,10 @@ export class MorphModel {
         const moving = !sameShape(cur, final);
         if (!moving && !contentChanged)
             return;
-        const pinch = contentChanged && !isIdleShape(cur) && !isIdleShape(final);
+        // as the mock: only a change INTO a card (expanded / drop) pinches; a collapse or pill -> pill change springs directly
+        const pinch = contentChanged && !isIdleShape(cur) && !isIdleShape(final) && final.h > IDLE.h + 8;
         if (pinch) {
-            this._pinch = {t: 0, from: this.main.value, final, opts: {hover}};
+            this._pinch = {t: 0, from: this.main.value, to: pinchShape(this.main.value), final, opts: {hover}};
             this._bulgeT = null;
             this.lastSpring = 'pinch';
         } else {
@@ -183,12 +192,12 @@ export class MorphModel {
             const u = smooth(clamp01(p.t / (PINCH_MS / 1000)));
             const v = {};
             for (const k of ['lead', 'trail', 'h', 'r'])
-                v[k] = p.from[k] + (IDLE_SHAPE[k] - p.from[k]) * u;
+                v[k] = p.from[k] + (p.to[k] - p.from[k]) * u;
             this.main.snap(v);
             if (p.t >= PINCH_MS / 1000) {
                 this._pinch = null;
-                this.main.snap(IDLE_SHAPE);
-                this._go(IDLE_SHAPE, p.final, p.opts);
+                this.main.snap(p.to);
+                this._go(p.to, p.final, p.opts);
             }
         } else {
             this.main.step(dtSeconds);
@@ -256,6 +265,8 @@ export class FrameTicker {
     constructor(actor, onFrame) {
         this._timeline = new Clutter.Timeline({actor, duration: 1000, repeat_count: -1});
         this._id = this._timeline.connect('new-frame', () => onFrame(this._timeline.get_delta() / 1000));
+        // the shell's own shutdown destroys the stage without disable(): stop before the island's actors are disposed
+        actor.connect('destroy', () => this.destroy());
     }
 
     get playing() {

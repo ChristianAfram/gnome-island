@@ -1,5 +1,6 @@
-// Integration test of the helper service on a PRIVATE session bus. Run:
+// Integration test of the Rust helper (helper-rs/, release binary) on a PRIVATE session bus. Run:
 //   GIO_USE_VFS=local XDG_RUNTIME_DIR=<scratch>/helper-rt dbus-run-session -- gjs -m test/helper/service.gjs.js
+// ISLAND_HELPER_CMD overrides the binary (default helper-rs/target/release/island-helper; build it with cargo first).
 // Never touches /run/user, the live bus, systemd, ~/.claude or the real ~/Downloads.
 import System from 'system';
 import Gio from 'gi://Gio';
@@ -7,8 +8,12 @@ import GLib from 'gi://GLib';
 
 Gio._promisify(Gio.Subprocess.prototype, 'wait_async', 'wait_finish');
 const repo = GLib.path_get_dirname(GLib.path_get_dirname(GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0])));
-const helperJs = `${repo}/extension/helper/island-helper.js`;
+const helperBin = GLib.getenv('ISLAND_HELPER_CMD') || `${repo}/helper-rs/target/release/island-helper`;
 const hookSh = `${repo}/extension/helper/island-hook.sh`;
+if (!GLib.file_test(helperBin, GLib.FileTest.IS_EXECUTABLE)) {
+	printerr(`SKIP: ${helperBin} is missing; build it: cargo build --release --manifest-path helper-rs/Cargo.toml`);
+	System.exit(0);
+}
 const rtBase = GLib.getenv('XDG_RUNTIME_DIR');
 if (!rtBase || rtBase.startsWith('/run/user') || !GLib.getenv('DBUS_SESSION_BUS_ADDRESS')?.includes('/tmp') || GLib.getenv('GIO_USE_VFS') !== 'local') {
 	printerr('refusing to run: need a private XDG_RUNTIME_DIR, a private bus (dbus-run-session) and GIO_USE_VFS=local');
@@ -63,8 +68,7 @@ function startHelper() {
 	l.setenv('ISLAND_DOWNLOADS_DIR', dlDir, true);
 	l.setenv('ISLAND_TEST_MODE', '1', true);
 	l.setenv('ISLAND_PROC_ROOT', procDir, true);
-	const alt = GLib.getenv('ISLAND_HELPER_CMD'); // run the same checks against another helper (the Rust binary)
-	return l.spawnv(alt ? [alt] : ['gjs', '-m', helperJs]);
+	return l.spawnv([helperBin]);
 }
 function runHook(json) {
 	const p = new Gio.SubprocessLauncher({ flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE });

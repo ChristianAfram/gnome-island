@@ -4,7 +4,7 @@
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 
-import {BaseView, binBox, easeTo, glyph, label, multiLabel, place, setGlyph, setText, LINE} from './common.js';
+import {BaseView, binBox, easeTo, glyph, label, margins, multiLabel, place, setGlyph, setText, LINE} from './common.js';
 import {CARD_H, CARD_W, NOTE} from './metrics.js';
 import {clean, usageAlertText} from './model.js';
 
@@ -42,12 +42,11 @@ export class Card {
         // Title: line box 24 after a 3 px gap; body: lines of 21 after 1 px (half-leading added as margins).
         this.title = label('island-card-title', {x_expand: true});
         const tLead = (NOTE.titleH - 19 * LINE) / 2;
-        this.title.margin_top = NOTE.titleGap + tLead;
-        this.title.margin_bottom = tLead;
+        margins(this.title, {top: NOTE.titleGap + tLead, bottom: tLead});
         this.column.add_child(this.title);
 
         this.body = multiLabel('island-card-body', 16 * LINE, NOTE.bodyLines, {x_expand: true});
-        this.body.margin_top = NOTE.bodyGap + (NOTE.bodyLineH - 16 * LINE) / 2;
+        margins(this.body, {top: NOTE.bodyGap + (NOTE.bodyLineH - 16 * LINE) / 2});
         this.column.add_child(this.body);
     }
 

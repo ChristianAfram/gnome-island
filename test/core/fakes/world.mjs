@@ -197,6 +197,7 @@ export class FakeActor extends Emitter {
 	queue_repaint() { this.repaints++; }
 	add_style_class_name(n) { this.classes.add(n); }
 	remove_style_class_name(n) { this.classes.delete(n); }
+	has_style_class_name(n) { return this.classes.has(n); }
 	set_pivot_point(x, y) { this.pivot = [x, y]; }
 	set_scale(x, y) { this.scale_x = x; this.scale_y = y; }
 	add_effect_with_name(name, fx) { (this.effects ??= new Map()).set(name, fx); fx.actor = this; }

@@ -56,7 +56,13 @@ class LayoutManager extends Emitter {
 }
 
 class Overview extends Emitter {
-	constructor() { super(); this.visible = false; this.toggles = 0; }
+	constructor() { super(); this.visible = false; this.toggles = 0; this._mkSearch(); }
+	// searchEntry sits in an St.Bin like in overviewControls.js (_searchEntryBin).
+	_mkSearch() {
+		this.searchEntry = new FakeActor({_fixture: true, name: 'searchEntry'});
+		this.searchBin = new FakeActor({_fixture: true, name: 'searchEntryBin'});
+		this.searchBin.add_child(this.searchEntry);
+	}
 	toggle() { this.toggles++; }
 	show() {}
 	hide() {}
@@ -82,7 +88,7 @@ export const sessionMode = new Emitter();
 sessionMode.isLocked = false;
 sessionMode.hasWindows = true;
 export const wm = new WM();
-export const panel = {statusArea: {}, closeCalendar() {}, closeQuickSettings() {}};
+export const panel = {height: 32, statusArea: {}, closeCalendar() {}, closeQuickSettings() {}};
 export const messageTray = new Emitter();
 export const osdWindowManager = {};
 
@@ -91,6 +97,7 @@ world.resetters.push(() => {
 	overview._handlers = new Map();
 	overview.visible = false;
 	overview.toggles = 0;
+	overview._mkSearch();
 	sessionMode._handlers = new Map();
 	messageTray._handlers = new Map();
 	wm.bindingInfo = new Map();

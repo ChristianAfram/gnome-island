@@ -1,0 +1,18 @@
+{
+ "v": 1,
+ "claude": {
+  "running": 1,
+  "needs": [],
+  "usage5h": null,
+  "usageWeek": null,
+  "resetAt5h": null,
+  "resetAtWeek": null
+ },
+ "timers": [],
+ "downloads": {
+  "name": "movie.mkv",
+  "bytes": 1000,
+  "rate": 0,
+  "active": 1
+ }
+}

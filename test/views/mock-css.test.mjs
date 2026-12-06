@@ -105,12 +105,33 @@ test('backgrounds equal the mock', () => {
 
 test('letter-spacing: mock em x font size = our px', () => {
     const pairs = [['.clock', '.island-clock'], ['.cmp .LT', '.island-pill-text'], ['.cal-h', '.island-cal-head'],
-        ['.mx-meta .t', '.island-mx-title'], ['.nt-t', '.island-card-title'], ['.tx .big', '.island-tx-big']];
+        ['.mx-meta .t', '.island-mx-title'], ['.nt-t', '.island-card-title']];
     for (const [m, o] of pairs) {
         const em = Number(mockGet(m, 'letter-spacing').replace(/em$/, ''));
         const size = px(mockGet(m, 'font-size'));
         assert.ok(Math.abs(px(oursGet(o, 'letter-spacing')) - em * size) < 1e-6, `${o} letter-spacing`);
     }
+});
+
+// St applies letter-spacing as (int)(value + 0.5) px (libst _st_set_text_from_style: -1.2px became 0 and the big timer
+// digits came out about 7 px wider than the mock). So the timer's value is chosen by what St applies, not as written.
+const stApplied = v => Math.trunc(px(v) + 0.5);
+
+test('big timer digits: tabular figures, and the letter-spacing St really applies matches the mock width', () => {
+    assert.match(mockGet('.num', 'font-feature-settings'), /"tnum"/);
+    assert.match(oursGet('.island-tx-big', 'font-feature-settings'), /"tnum"/);
+    assert.match(oursGet('.island-pill-num', 'font-feature-settings'), /"tnum"/);
+    assert.ok(/\bnum\b/.test(fs.readFileSync(path.join(root, 'docs/mock.html'), 'utf8').match(/class="big num"/)?.[0] ?? ''), 'mock .big is a .num');
+    const mockPx = Number(mockGet('.tx .big', 'letter-spacing').replace(/em$/, '')) * px(mockGet('.tx .big', 'font-size'));
+    const applied = stApplied(oursGet('.island-tx-big', 'letter-spacing'));
+    assert.ok(applied < 0, 'St must really apply a negative spacing (an untruncated -1.2px became 0)');
+    // "12:34" in Inter Display Light 60 px with tnum: Pango (hinted advances) 172 px with 4 applied gaps (measured with
+    // gjs + PangoCairo); Chromium (font advances 170.8 px) with 5 gaps. Widths agree within 1.5 px.
+    const pango = 172 + 4 * applied;
+    const chromium = 170.8 + 5 * mockPx;
+    assert.ok(Math.abs(pango - chromium) <= 1.5, `pango ${pango} px vs mock ${chromium} px`);
+    for (const k of ['font-size', 'font-weight'])
+        assert.equal(norm(oursGet('.island-tx-big', k)), norm(mockGet('.tx .big', k)));
 });
 
 test('round shapes: our radius = half the mock size', () => {

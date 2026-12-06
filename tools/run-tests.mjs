@@ -1,5 +1,5 @@
 // `npm test`: every owner's node tests (with its fake shell when test/<owner>/fakes/register.mjs exists),
-// every test/**/*.gjs.js under real gjs (helper service tests on a private bus with a private runtime dir),
+// every test/**/*.gjs.js under real gjs (the Rust helper service test on a private bus with a private runtime dir),
 // then the syntax check over extension/**. Prints one total at the end. Never touches the live session.
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -56,8 +56,9 @@ for (const owner of fs.existsSync(testDir) ? fs.readdirSync(testDir).sort() : []
 
 // 2. gjs checks.
 const gjsFiles = walk(testDir).filter(f => f.endsWith('.gjs.js')).sort();
+const isHelperService = f => fs.readFileSync(f, 'utf8').includes('ISLAND_HELPER_CMD');   // run in 2b, with the Rust binary
 let tmpBase = null;
-for (const f of gjsFiles) {
+for (const f of gjsFiles.filter(f => !isHelperService(f))) {
 	const head = fs.readFileSync(f, 'utf8').split('\n').slice(0, 15).join('\n');
 	const needsBus = head.includes('dbus-run-session');
 	let r;
@@ -76,13 +77,13 @@ for (const f of gjsFiles) {
 	results.push({label: r.label, pass: r.code === 0 ? 1 : 0, fail: r.code === 0 ? 0 : 1, out: r.out});
 }
 
-// 2b. Rust helper (helper-rs/): cargo test, then every bus test that honours ISLAND_HELPER_CMD again with the release binary.
-// Skipped with a note when cargo is missing. cargo runs niced and builds only inside helper-rs/target.
+// 2b. Rust helper (helper-rs/): cargo test, then the bus service test (test/helper/service.gjs.js) against the release binary.
+// If cargo, helper-rs/ or the binary is missing, those are skipped with a note on the console (never silently). cargo runs niced and builds only inside helper-rs/target.
 {
 	const hasCargo = spawnSync('cargo', ['--version'], {encoding: 'utf8'}).status === 0;
 	const manifest = path.join(root, 'helper-rs', 'Cargo.toml');
 	if (!hasCargo || !fs.existsSync(manifest)) {
-		console.log('note: cargo or helper-rs/ missing, Rust helper tests skipped');
+		console.log('NOTE: cargo or helper-rs/ missing: the Rust helper tests and the helper service test were SKIPPED');
 	} else {
 		const t = run('cargo test (helper-rs)', 'nice', ['-n', '10', 'cargo', 'test', '--manifest-path', manifest]);
 		const m = [...t.out.matchAll(/test result: \w+\. (\d+) passed; (\d+) failed/g)];
@@ -92,9 +93,10 @@ for (const f of gjsFiles) {
 		const b = run('cargo build --release (helper-rs)', 'nice', ['-n', '10', 'cargo', 'build', '--release', '--manifest-path', manifest]);
 		const bin = path.join(root, 'helper-rs', 'target', 'release', 'island-helper');
 		if (b.code !== 0 || !fs.existsSync(bin)) {
+			console.log('NOTE: the Rust release binary could not be built: the helper service test was SKIPPED');
 			results.push({label: b.label, pass: 0, fail: 1, out: b.out});
 		} else {
-			for (const f of gjsFiles.filter(f => fs.readFileSync(f, 'utf8').includes('ISLAND_HELPER_CMD'))) {
+			for (const f of gjsFiles.filter(isHelperService)) {
 				tmpBase ??= fs.mkdtempSync(path.join(process.env.ISLAND_TEST_TMP || os.tmpdir(), 'island-tests-'));
 				fs.chmodSync(tmpBase, 0o700);
 				const rt = fs.mkdtempSync(path.join(tmpBase, 'rt-'));
