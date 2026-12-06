@@ -40,6 +40,7 @@ import {IslandState} from './core/state.js';
 import {Island} from './core/island.js';
 import {Input} from './core/input.js';
 import {PanelHide} from './core/panel-hide.js';
+import {FullscreenReveal} from './core/fullscreen.js';
 
 // Module-level: the greeting shows once per shell lifetime (lock/unlock re-enables do not greet again).
 let greetedThisShell = false;
@@ -123,6 +124,7 @@ export default class IslandExtension extends Extension {
         this._lastRender = -Infinity;
         this._unknownKinds = new Set();
         this._viewsModule = null;
+        this._fsStarted = false;
 
         this._island = new Island(reg, {
             viewFactory: null,
@@ -162,7 +164,7 @@ export default class IslandExtension extends Extension {
             reg.onDispose(() => Main.wm.removeKeybinding('toggle-shortcut'));
             Main.wm.addKeybinding('toggle-shortcut', this._settings, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
                 Shell.ActionMode.NORMAL, guard(() => {
-                    if (Main.overview.visible || this._state.blocked.fullscreen)
+                    if (Main.overview.visible || this._fsHidden)
                         return;
                     this._toggleControlCentre();
                 }, 'toggle-shortcut'));
@@ -176,9 +178,18 @@ export default class IslandExtension extends Extension {
         // Overview: island fades out, stock panel slides in (PanelHide); alerts wait.
         reg.connect(Main.overview, 'showing', () => this._onOverview(true), 'overview showing');
         reg.connect(Main.overview, 'hiding', () => this._onOverview(false), 'overview hiding');
-        // Fullscreen on the primary monitor: the layout manager hides the root (trackFullscreen); alerts wait.
-        reg.connect(global.display, 'in-fullscreen-changed', () => this._syncFullscreen(), 'fullscreen');
-        this._syncFullscreen();
+        // TRUE fullscreen (Meta.Window.is_fullscreen, not mutter's monitor-sized "inFullscreen", which every
+        // maximized window is): the island hides and alerts wait; the top-edge barrier reveals it (core/fullscreen.js).
+        this._fsHidden = false;
+        this._fs = new FullscreenReveal(reg, {
+            log,
+            now: () => this._now(),
+            isExpanded: () => !!this._state?.expanded,
+            getRects: () => this._island?.hitRects() ?? [],
+            onChange: s => this._onFullscreen(s),
+        });
+        this._fs.start();
+        this._fsStarted = true;     // from here on, hide and reveal animate
 
         if (Main.layoutManager._startingUp) {
             const h = reg.connect(Main.layoutManager, 'startup-complete', () => {
@@ -217,6 +228,9 @@ export default class IslandExtension extends Extension {
         this._interface = null;
         this._viewsModule = null;
         this._guard = null;
+        this._fs = null;
+        this._fsHidden = false;
+        this._fsStarted = false;
         this._spec = null;
         this._shownAlert = null;
         this._sourcesLoading = null;
@@ -517,9 +531,17 @@ export default class IslandExtension extends Extension {
         this._renderNow();
     }
 
-    _syncFullscreen() {
-        const fs = !!Main.layoutManager.primaryMonitor?.inFullscreen;
-        if (this._state.setBlocked('fullscreen', fs, this._now()))
+    // fullscreen: a true fullscreen window covers the primary monitor (alerts wait: state.blocked.fullscreen).
+    // revealed: the pointer pushed against the top edge, so the island is visible although fullscreen goes on.
+    _onFullscreen({fullscreen, revealed}) {
+        if (!this._state || !this._island)
+            return;
+        const changed = this._state.setBlocked('fullscreen', fullscreen, this._now());
+        const hidden = fullscreen && !revealed;
+        const was = this._fsHidden;
+        this._fsHidden = hidden;
+        this._island.setFullscreenHidden(hidden, !this._fsStarted);
+        if (changed || was !== hidden)
             this._renderNow();
     }
 

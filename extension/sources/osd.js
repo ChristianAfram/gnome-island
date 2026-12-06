@@ -3,7 +3,7 @@
 // path (show, showOne, showAll, the D-Bus ShowOSD call, the volume sliders, BrightnessManager) ends there (shell 51, ui/osdWindow.js).
 // Just Perfection replaces show/showOne/showAll on the instance when its "osd" option is off; we never touch those, and on stop we
 // delete only our own property, and only if it is still ours (docs/shell-internals.md section 3).
-// When the island cannot be seen (primary monitor fullscreen, overview visible, island faded out or in its quiet/error
+// When the island cannot be seen (a true fullscreen window hid it, overview visible, island faded out or in its quiet/error
 // state) the call passes through to the original, so the stock OSD shows instead of nothing.
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -104,9 +104,6 @@ export class OsdSource {
 	/** Can the user see the island right now? (getAnchor() is the pill; any faded ancestor means it is hidden.) */
 	_islandVisible() {
 		if (Main.overview?.visible) {
-			return false;
-		}
-		if (Main.layoutManager?.primaryMonitor?.inFullscreen) {
 			return false;
 		}
 		const anchor = typeof this._ctx.getAnchor === 'function' ? this._ctx.getAnchor() : undefined;

@@ -36,7 +36,7 @@ The screenshots come from the interactive design mock, [`docs/mock.html`](docs/m
 - **Esc** or a click outside: closes it.
 - **Ctrl+Alt+K**: control centre.
 
-Fullscreen apps hide it completely; alerts wait until you leave fullscreen. In the overview the normal top bar slides back in, so tray icons stay reachable.
+It stays on top of maximized windows. True fullscreen apps (games, videos) hide it; push the mouse against the top edge to bring it back, and it leaves again when you move away. Alerts that arrive during fullscreen wait until you leave it. In the overview the normal top bar slides back in, so tray icons stay reachable.
 
 ## How it's built
 

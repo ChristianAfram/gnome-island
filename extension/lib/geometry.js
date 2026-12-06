@@ -35,6 +35,8 @@ export const SPRING_COMPACT = Object.freeze({stiffness: 66.1, damping: 8.27, mas
 export const SPRING_EXPAND = Object.freeze({stiffness: 63.7, damping: 11.4, mass: 1});     // after the pinch
 export const SPRING_COLLAPSE = Object.freeze({stiffness: 109.7, damping: 16.3, mass: 1});  // back to idle
 export const SPRING_HOVER = SPRING_EXPAND;
+export const FULLSCREEN_HIDE_MS = 220;  // true fullscreen window: the island slides up and fades
+export const FULLSCREEN_SHOW_MS = 320;  // pointer reveal at the top edge: it slides back in
 export const PINCH_MS = 333;            // expand / content change: first contract toward idle, no overshoot
 export const BULGE_PX = 6;              // height bulge while growing sideways (total, half up, half down)
 export const BULGE_PEAK_S = 0.30;
@@ -56,8 +58,10 @@ export const MERGE_S = 0.30;
 // after growth starts (after the pinch, if any) and fades in over 200 ms, scaling with the shape.
 export const CONTENT_OUT_MS = 230;
 export const CONTENT_IN_DELAY_MS = 230;
+export const CONTENT_IN_FIRST_DELAY_MS = 60;   // mock: no old content, the first content comes in after 60 ms
 export const CONTENT_IN_MS = 200;
-export const CONTENT_OUT_BLUR = 12;     // px blur radius reached when old content is gone
+export const CONTENT_OUT_BLUR = 10;     // px blur reached when old content is gone (mock: blur(10px))
+export const CONTENT_IN_BLUR = 6;       // px blur new content starts from (mock: blur(6px))
 export const CONTENT_IN_SCALE = 0.8;    // new content starts at this scale
 
 // Timing owned by CORE.

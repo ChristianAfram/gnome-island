@@ -552,10 +552,10 @@ const settle = () => {
 	}
 };
 
-test('island: root is chrome without struts and with fullscreen tracking, centred pill on the primary monitor', () => {
+test('island: root is chrome without struts and without fullscreen tracking (maximized windows must not hide it), centred pill on the primary monitor', () => {
 	const {reg, island} = makeIsland();
 	const t = Main.layoutManager.tracked(island.root);
-	assert.deepEqual({a: t.affectsStruts, f: t.trackFullscreen}, {a: false, f: true});
+	assert.deepEqual({a: t.affectsStruts, f: t.trackFullscreen}, {a: false, f: false});
 	assert.equal(island.root.reactive, false);
 	assert.equal(island.pill.reactive, true);
 	assert.equal(island.pill.track_hover, true);
@@ -764,4 +764,95 @@ test('island: privacy dots at the mock place (pill end 20 px, centre 28; card he
 	assert.ok(built.filter(v => v.kind === 'privacy').every(v => v.destroyed));
 	reg.dispose();
 	assert.equal(leftovers().actors, 0);
+});
+
+// ---- content cross-fade on the frame clock (docs/mock.html Surface.show, reference 6.4) -------------------
+// The new content must not wait for the springs (they take > 1 s to settle): it starts 230 ms after growth
+// starts (growth starts after the 333 ms pinch when a card opens from a compact state), 200 ms fade.
+
+function fadeRig() {
+	const built = [];
+	const factory = (kind, ctx) => {
+		const actor = new St.Widget();
+		const v = {actor, kind, mode: ctx.mode, p: 0, update() {}, setVisibleProgress(p) { this.p = p; },
+			destroy() { actor.destroy(); }};
+		built.push(v);
+		return v;
+	};
+	const {reg, island} = makeIsland(factory);
+	const s = new IslandState();
+	s.setClock({hour: 1, minute: 2, format: '24h'});
+	island.render(s.layout());
+	settle();
+	const view = (kind, mode) => built.filter(v => v.kind === kind && v.mode === mode).at(-1);
+	// run the frame clock for ms of motion, return the progress of `v` at that moment
+	const at = (ms, v) => {
+		for (let t = 0; t < ms - 1e-6; t += 1000 / 60) {
+			frame(1000 / 60);
+		}
+		return v.p;
+	};
+	return {reg, island, s, view, at};
+}
+
+test('island fade: new content is > 0.9 opaque 450 ms after motion start (idle to compact, collapse to compact)', () => {
+	const {reg, island, s, view, at} = fadeRig();
+	const idle = view('idle', 'compact');
+	s.setActivity('music', {title: 'x'}, 0);
+	island.render(s.layout());
+	const music = view('music', 'compact');
+	assert.equal(music.p, 0, 'new content starts invisible');
+	assert.ok(at(100, music) === 0, 'not before 230 ms');
+	assert.ok(idle.p > 0.3 && idle.p < 1, `old content is fading out, not hidden at once (${idle.p})`);
+	assert.ok(at(450 - 100, music) > 0.9, `idle -> compact at 450 ms: ${music.p}`);
+	assert.equal(idle.destroyed ?? false, false);
+	settle();
+	// expanded -> compact (no pinch)
+	s.setExpanded(true, 0);
+	island.render(s.layout());
+	settle();
+	const cc = view('music', 'expanded');
+	s.setExpanded(false, 0);
+	island.render(s.layout());
+	const back = view('music', 'compact');
+	assert.ok(cc.p > 0.99, 'the card is still fully shown at the start of its fade-out');
+	assert.ok(at(450, back) > 0.9, `expanded -> compact at 450 ms: ${back.p}`);
+	assert.ok(cc.p < 0.05, 'the card is gone by then');
+	reg.dispose();
+});
+
+test('island fade: compact to expanded: new content > 0.9 at 450 ms after growth starts (333 ms pinch + 230 ms delay, as the mock)', () => {
+	const {reg, island, s, view, at} = fadeRig();
+	s.setActivity('music', {title: 'x'}, 0);
+	island.render(s.layout());
+	settle();
+	const compact = view('music', 'compact');
+	s.setExpanded(true, 0);
+	island.render(s.layout());
+	const card = view('music', 'expanded');
+	assert.equal(card.p, 0);
+	assert.ok(at(333, card) === 0, 'during the pinch the card is still empty (mock: 563 ms until it appears)');
+	assert.ok(compact.p < 0.05, 'the compact content is long gone');
+	assert.ok(at(450, card) > 0.9, `compact -> expanded at growth start + 450 ms: ${card.p}`);
+	// and it did not wait for the spring: the shape is still growing then
+	assert.equal(island.morph.main.done, false);
+	reg.dispose();
+});
+
+test('island fade: blur and scale follow the mock (out 0 -> 10 px, in 6 px -> 0, new content grows to 1)', () => {
+	const {reg, island, s, view, at} = fadeRig();
+	const idle = view('idle', 'compact');
+	s.setActivity('music', {title: 'x'}, 0);
+	island.render(s.layout());
+	const music = view('music', 'compact');
+	at(115, music);
+	assert.ok(idle.actor.get_effect('island-blur').radius > 0 && idle.actor.get_effect('island-blur').radius <= 10, 'old content blurs out');
+	at(230 + 100 - 115, music);
+	const fx = music.actor.get_effect('island-blur');
+	assert.ok(fx && fx.radius > 0 && fx.radius <= 6, 'new content comes in out of a 6 px blur');
+	assert.ok(music.actor.scale_x > 0.8 && music.actor.scale_x < 1, 'and scales up');
+	settle();
+	assert.equal(music.actor.get_effect('island-blur'), null);
+	assert.equal(music.actor.scale_x, 1);
+	reg.dispose();
 });

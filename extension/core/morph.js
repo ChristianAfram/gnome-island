@@ -7,8 +7,11 @@
 // - collapse: SPRING_COLLAPSE.
 // - Bubble: a fixed timeline (splitAt / mergeAt in lib/geometry.js): grows out of the pill, a neck forms
 //   and breaks at 0.73 s, the pieces settle without overshoot.
-// - Content: old content out over 230 ms (blur grows) from the start of motion; new content starts
-//   230 ms after growth starts and fades in over 200 ms while scaling up to 1.
+// - Content (docs/mock.html Surface.show, reference 6.4): old content out over 230 ms (cubic-bezier .3,0,.7,1,
+//   blur 0 -> 10 px) from the start of motion; new content starts 230 ms after growth starts (60 ms when there
+//   was no old content), fades in over 200 ms (cubic-bezier .2,0,.2,1, blur 6 -> 0 px) while scaling up to 1.
+//   The timers run on frame time only; nothing waits for a spring to settle (they take > 1 s). After a pinch
+//   "growth starts" is the end of the 333 ms pinch, as in the mock (inDelay = 333 + 230).
 // MorphModel is pure and tested in node; FrameTicker wraps one Clutter.Timeline that runs only while
 // something moves.
 
@@ -17,12 +20,41 @@ import Clutter from 'gi://Clutter';
 import {SpringVec} from '../lib/spring.js';
 import {
     IDLE, SPRING_COMPACT, SPRING_EXPAND, SPRING_COLLAPSE, SPRING_HOVER, PINCH_MS, BULGE_DONE_S, bulgeAt,
-    splitAt, mergeAt, SPLIT_SETTLE_S, BUBBLE, CONTENT_OUT_MS, CONTENT_IN_DELAY_MS, CONTENT_IN_MS, CONTENT_IN_SCALE,
+    splitAt, mergeAt, SPLIT_SETTLE_S, BUBBLE, CONTENT_OUT_MS, CONTENT_IN_DELAY_MS, CONTENT_IN_FIRST_DELAY_MS,
+    CONTENT_IN_MS, CONTENT_IN_SCALE,
 } from '../lib/geometry.js';
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 const clamp01 = v => Math.min(1, Math.max(0, v));
 const smooth = t => t * t * (3 - 2 * t);
+
+// CSS cubic-bezier(x1, y1, x2, y2) as a function of time 0..1 (the mock's animation easings).
+export function cubicBezier(x1, y1, x2, y2) {
+    const ax = 3 * x1 - 3 * x2 + 1, bx = 3 * x2 - 6 * x1, cx = 3 * x1;
+    const ay = 3 * y1 - 3 * y2 + 1, by = 3 * y2 - 6 * y1, cy = 3 * y1;
+    const X = t => ((ax * t + bx) * t + cx) * t;
+    const Y = t => ((ay * t + by) * t + cy) * t;
+    return x => {
+        if (x <= 0)
+            return 0;
+        if (x >= 1)
+            return 1;
+        let lo = 0, hi = 1, t = x;
+        for (let i = 0; i < 24; i++) {
+            const v = X(t);
+            if (Math.abs(v - x) < 1e-6)
+                break;
+            if (v < x)
+                lo = t;
+            else
+                hi = t;
+            t = (lo + hi) / 2;
+        }
+        return Y(t);
+    };
+}
+const EASE_OUT_OLD = cubicBezier(0.3, 0, 0.7, 1);
+const EASE_IN_NEW = cubicBezier(0.2, 0, 0.2, 1);
 
 export function toShape(size) {
     const lead = finite(size.lead) ? size.lead : (size.w - IDLE.w) / 2;
@@ -47,10 +79,12 @@ export class Crossfade {
         this.finish();
     }
 
-    // inDelayMs: when the new content may start to appear, from now.
-    start(inDelayMs = CONTENT_IN_DELAY_MS) {
+    // inDelayMs: when the new content may start to appear, from now. outFrom: opacity the old content leaves
+    // from (below 1 when it was itself still fading in, like the mock).
+    start(inDelayMs = CONTENT_IN_DELAY_MS, outFrom = 1) {
         this._out = 0;
         this._in = 0;
+        this._outFrom = clamp01(finite(outFrom) ? outFrom : 1);
         this._delay = Math.max(0, finite(inDelayMs) ? inDelayMs : CONTENT_IN_DELAY_MS);
         this._update();
     }
@@ -59,12 +93,15 @@ export class Crossfade {
         this._out = CONTENT_OUT_MS;
         this._delay = 0;
         this._in = CONTENT_IN_MS;
+        this._outFrom = 1;
         this._update();
     }
 
     _update() {
-        this.outOpacity = 1 - clamp01(this._out / CONTENT_OUT_MS);
-        this.inOpacity = clamp01((this._in - this._delay) / CONTENT_IN_MS);
+        const eo = EASE_OUT_OLD(this._out / CONTENT_OUT_MS);
+        this.outOpacity = this._outFrom * (1 - eo);
+        this._outEase = eo;
+        this.inOpacity = EASE_IN_NEW((this._in - this._delay) / CONTENT_IN_MS);
     }
 
     step(dtMs) {
@@ -76,9 +113,14 @@ export class Crossfade {
         return this.done;
     }
 
-    // 0..1: how far the leaving content is blurred.
+    // 0..1: how far the leaving content is blurred (1 = the full CONTENT_OUT_BLUR).
     get outBlur() {
-        return 1 - this.outOpacity;
+        return this._outEase;
+    }
+
+    // 0..1: how much of the arriving content's start blur (CONTENT_IN_BLUR) is left.
+    get inBlur() {
+        return 1 - this.inOpacity;
     }
 
     // Scale of the arriving content (grows with the shape).
@@ -87,7 +129,7 @@ export class Crossfade {
     }
 
     get done() {
-        return this.outOpacity === 0 && this.inOpacity === 1;
+        return this._out >= CONTENT_OUT_MS && this._in >= this._delay + CONTENT_IN_MS;
     }
 }
 
@@ -109,9 +151,10 @@ export class MorphModel {
 
     /**
      * target: {w, h, r, lead?, trail?} (geometry.sizeFor output)
-     * opts: {contentChanged: bool, hover: bool}
+     * opts: {contentChanged: bool, hover: bool, firstContent: bool (nothing was showing: the new content comes
+     *        in after 60 ms, as in the mock), outFrom: opacity the leaving content starts from}
      */
-    setMain(target, {contentChanged = false, hover = false} = {}) {
+    setMain(target, {contentChanged = false, hover = false, firstContent = false, outFrom = 1} = {}) {
         if (!target || !finite(target.w) || !finite(target.h) || !finite(target.r))
             return;
         const final = toShape(target);
@@ -132,7 +175,7 @@ export class MorphModel {
             this._go(cur, final, {hover});
         }
         if (contentChanged)
-            this.fade.start((pinch ? PINCH_MS : 0) + CONTENT_IN_DELAY_MS);
+            this.fade.start((pinch ? PINCH_MS : 0) + (firstContent ? CONTENT_IN_FIRST_DELAY_MS : CONTENT_IN_DELAY_MS), outFrom);
     }
 
     _go(from, final, {hover = false} = {}) {

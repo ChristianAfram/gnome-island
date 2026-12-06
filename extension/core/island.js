@@ -1,6 +1,8 @@
 // The island on screen: actors, the black shape, the morph, and the content views.
 // Root actor (reactive:false, transparent) spans the top band of the primary monitor and is added with
-// addChrome({affectsStruts:false, trackFullscreen:true}); the layout manager hides it in fullscreen.
+// addChrome({affectsStruts:false, trackFullscreen:false}): the layout manager must NOT hide it, because mutter
+// counts every monitor-sized (maximized) window as fullscreen. A true fullscreen window hides it through
+// setFullscreenHidden() (core/fullscreen.js decides), with a slide plus opacity, and the pointer reveal brings it back.
 // Inside: an inner group (faded for the overview), the bridge, the bubble and the pill
 // (reactive + track_hover). The shape is an St.DrawingArea repainted at integer sizes, so it stays crisp:
 // a stadium while height limits the radius, continuous (smoothed) corners when expanded.
@@ -13,7 +15,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {
     sizeFor, hoverSize, cornerPath, IDLE, TOP_OFFSET, BAND_HEIGHT, OVERVIEW_FADE_MS, CORNER_SMOOTHING,
-    CONTENT_OUT_BLUR, DOTS, dotsWidth, withPrivacy, dotsPlace, dotsHeaderInset, dotsEase,
+    CONTENT_OUT_BLUR, CONTENT_IN_BLUR, FULLSCREEN_HIDE_MS, FULLSCREEN_SHOW_MS, DOTS, dotsWidth, withPrivacy, dotsPlace, dotsHeaderInset, dotsEase,
 } from '../lib/geometry.js';
 import {MorphModel, FrameTicker} from './morph.js';
 import {createFallbackView} from './fallback-view.js';
@@ -102,6 +104,7 @@ export class Island {
         this._spec = null;
         this._hover = false;
         this._hiddenForOverview = false;
+        this._hiddenForFullscreen = false;
         this._shapeR = 28;
         this._bubbleR = 28;
         this._bridgeT = 0;
@@ -142,7 +145,7 @@ export class Island {
         this._morph = new MorphModel(sizeFor('idle', 'idle'));
         this._ticker = new FrameTicker(root, this._wrap(dt => this._frame(dt), 'morph frame'));
 
-        Main.layoutManager.addChrome(root, {affectsStruts: false, trackFullscreen: true});
+        Main.layoutManager.addChrome(root, {affectsStruts: false, trackFullscreen: false});
         this._reg.connect(Main.layoutManager, 'monitors-changed', () => this.place(), 'island monitors-changed');
         this.place();
         this._apply();
@@ -255,13 +258,16 @@ export class Island {
         if (!this._main || this._main.key !== key) {
             if (this._leaving && this._leaving.key !== key)
                 this._detach(this._leaving);
+            // The old content leaves from the opacity it has now (the mock fades from the computed opacity).
+            const outFrom = this._main ? this._morph.fade.inOpacity : 1;
+            const first = !this._main;
             this._leaving = this._main && this._main.key !== key ? this._main : null;
             this._main = {key, view, size: content};
             this._attach(this._content, view);
             view.setVisibleProgress?.(0);
             this._update(view, spec.mainData);
             this._mainData = spec.mainData;
-            this._morph.setMain(size, {contentChanged: true});
+            this._morph.setMain(size, {contentChanged: true, firstContent: first, outFrom});
         } else {
             const hoverOnly = this._main.hover !== this._hover;
             this._main.size = content;
@@ -411,8 +417,9 @@ export class Island {
                 a.set_pivot_point?.(0.5, 0);
                 a.set_scale?.(fade.inScale, fade.inScale);
                 entry.view.setVisibleProgress?.(fade.inOpacity);
+                this._blur(a, fade.inBlur, CONTENT_IN_BLUR);
             } else {
-                this._blur(a, fade.outBlur);
+                this._blur(a, fade.outBlur, CONTENT_OUT_BLUR);
                 entry.view.setVisibleProgress?.(fade.outOpacity);
             }
         }
@@ -471,12 +478,13 @@ export class Island {
         }
     }
 
-    // Blur on leaving content (Shell.BlurEffect, actor mode); removed when it is gone.
-    _blur(actor, amount) {
+    // Blur on leaving content (0 -> CONTENT_OUT_BLUR) and on arriving content (CONTENT_IN_BLUR -> 0), Shell.BlurEffect in
+    // actor mode; removed when it reaches 0.
+    _blur(actor, amount, maxRadius = 1) {
         if (!Shell.BlurEffect)
             return;
         let fx = actor.get_effect?.('island-blur') ?? null;
-        if (amount <= 0) {
+        if (Math.round(maxRadius * amount) <= 0) {
             if (fx)
                 actor.remove_effect(fx);
             return;
@@ -485,7 +493,7 @@ export class Island {
             fx = new Shell.BlurEffect({radius: 0, brightness: 1, mode: Shell.BlurMode.ACTOR});
             actor.add_effect_with_name('island-blur', fx);
         }
-        fx.radius = Math.round(CONTENT_OUT_BLUR * amount);
+        fx.radius = Math.round(maxRadius * amount);
     }
 
     // Overview: island fades out (and stops taking clicks); back in when the overview hides.
@@ -493,14 +501,58 @@ export class Island {
         if (!this.root || this._hiddenForOverview === !!hidden)
             return;
         this._hiddenForOverview = !!hidden;
-        this.pill.reactive = !hidden && !this.quiet;
-        this.bubble.reactive = !hidden && !this.quiet;
+        this._syncReactive();
         this._inner.remove_all_transitions();
         this._inner.ease({
             opacity: hidden ? 0 : 255,
             duration: OVERVIEW_FADE_MS,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
+    }
+
+    _syncReactive() {
+        const on = !this._hiddenForOverview && !this._hiddenForFullscreen && !this.quiet;
+        if (this.pill)
+            this.pill.reactive = on;
+        if (this.bubble)
+            this.bubble.reactive = on;
+    }
+
+    // A true fullscreen window covers the island: it slides up and fades out and stops taking clicks (the root
+    // keeps its place, so nothing reactive is left at the screen edge). Shown again (slide + fade in) when the
+    // window goes or the pointer reveal asks for it. instant: no animation (at enable).
+    setFullscreenHidden(hidden, instant = false) {
+        if (!this.root || this._hiddenForFullscreen === !!hidden)
+            return;
+        this._hiddenForFullscreen = !!hidden;
+        this._syncReactive();
+        if (this.quiet)
+            return;
+        const away = -(TOP_OFFSET + IDLE.h + 8);
+        this.root.remove_all_transitions();
+        if (instant) {
+            this.root.opacity = hidden ? 0 : 255;
+            this.root.translation_y = hidden ? away : 0;
+            return;
+        }
+        this.root.ease({
+            opacity: hidden ? 0 : 255,
+            translation_y: hidden ? away : 0,
+            duration: hidden ? FULLSCREEN_HIDE_MS : FULLSCREEN_SHOW_MS,
+            mode: hidden ? Clutter.AnimationMode.EASE_IN_QUAD : Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+    }
+
+    // Where the island is on the stage right now, as [x, y, w, h] rectangles (pill, and bubble when shown).
+    hitRects() {
+        const rects = [];
+        if (!this.root || !this.pill)
+            return rects;
+        const [rx, ry] = this.root.get_transformed_position();
+        rects.push([rx + this.pill.x, ry + this.pill.y, this.pill.width, this.pill.height]);
+        if (this.bubble?.visible)
+            rects.push([rx + this.bubble.x, ry + this.bubble.y, this.bubble.width, this.bubble.height]);
+        return rects;
     }
 
     // Views with a tick(nowMs) method (countdowns, progress bars) get one call per second while shown.
@@ -534,16 +586,15 @@ export class Island {
     }
 
     // Quiet state after the guard trips: invisible and click-through, ticker stopped. Opacity + reactive
-    // instead of hide(): the layout manager owns the root's visibility (trackFullscreen) and would show it again.
+    // instead of hide(): a tracked chrome actor's visibility is owned by the layout manager.
     setQuiet() {
         if (!this.root)
             return;
         this.quiet = true;
         this._ticker?.stop();
+        this.root.remove_all_transitions();
         this.root.opacity = 0;
-        for (const a of [this.pill, this.bubble])
-            if (a)
-                a.reactive = false;
+        this._syncReactive();
     }
 
     // Jump to the target at once (tests, reduced motion).

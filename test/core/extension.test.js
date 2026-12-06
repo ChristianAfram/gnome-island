@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {world, reset, advance, frame, leftovers, fakeGlobal, setSetting} from './fakes/world.mjs';
 import * as Main from './fakes/shell-ui-main.js';
 import Clutter from './fakes/gi-Clutter.mjs';
+import Meta from './fakes/gi-Meta.mjs';
 import * as good from './fixtures/good-source.js';
 import * as broken from './fixtures/broken-source.js';
 import * as asyncBroken from './fixtures/async-broken-source.js';
@@ -60,6 +61,19 @@ const panelState = () => {
 };
 
 const pill = () => Main.layoutManager.uiGroup.children.find(c => c.name === 'island-root')?.children[0].children.find(c => c.name === 'island-pill');
+
+// A window for the fullscreen logic (core/fullscreen.js): new window, focused, announced like mutter does.
+const addWindow = (props = {}) => {
+	const w = new Meta.Window(props);
+	fakeGlobal.display.windows.push(w);
+	fakeGlobal.display.emit('window-created', w);
+	return w;
+};
+const setFullscreen = (w, on) => {
+	w.fullscreen = on;
+	fakeGlobal.display.focus_window = w;
+	w.emit('notify::fullscreen');
+};
 const ev = (type, extra = {}) => Clutter.makeEvent({type, ...extra});
 
 test('enable: island chrome, top bar hidden, keybinding, source started; disable leaves nothing', async () => {
@@ -306,13 +320,12 @@ test('fullscreen: alerts wait and show after; overview: island fades, panel slid
 	setSetting('org.gnome.shell.extensions.island', 'greeting-enabled', false);
 	ext.enable();
 	await settleAsync();
-	Main.layoutManager.primaryMonitor.inFullscreen = true;
-	fakeGlobal.display.emit('in-fullscreen-changed');
+	const win = addWindow();
+	setFullscreen(win, true);
 	good.instance().emit('notification', {id: 1, title: 'later'});
 	advance(10000);
 	assert.equal(ext._spec.mainKind, 'idle', 'not shown (and not used up) in fullscreen');
-	Main.layoutManager.primaryMonitor.inFullscreen = false;
-	fakeGlobal.display.emit('in-fullscreen-changed');
+	setFullscreen(win, false);
 	advance(150);
 	assert.equal(ext._spec.mainKind, 'notification');
 	advance(5100);
@@ -617,7 +630,6 @@ test('shortcuts ignore autorepeat; Ctrl+Alt+K does nothing while the overview is
 	setSetting('org.gnome.shell.extensions.island', 'greeting-enabled', false);
 	ext.enable();
 	await settleAsync();
-	const Meta = (await import('./fakes/gi-Meta.mjs')).default;
 	const Shell = (await import('./fakes/gi-Shell.mjs')).default;
 	assert.equal(Main.wm.bindingInfo.get('toggle-shortcut').flags, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
 	assert.equal(Main.wm.bindingInfo.get('toggle-shortcut').modes, Shell.ActionMode.NORMAL);
@@ -639,13 +651,12 @@ test('notification drop-ins: shown once really on screen, ended when they expire
 	ext.enable();
 	await settleAsync();
 	const marks = () => good.log.filter(l => /^(shown|ended)/.test(l));
-	Main.layoutManager.primaryMonitor.inFullscreen = true;
-	fakeGlobal.display.emit('in-fullscreen-changed');
+	const win = addWindow();
+	setFullscreen(win, true);
 	good.instance().emit('notification', {id: 1, title: 'a', ref: {id: 1}});
 	advance(6000);
 	assert.deepEqual(marks(), [], 'waiting in fullscreen: not shown, not ended');
-	Main.layoutManager.primaryMonitor.inFullscreen = false;
-	fakeGlobal.display.emit('in-fullscreen-changed');
+	setFullscreen(win, false);
 	advance(150);
 	assert.deepEqual(marks(), ['shown 1']);
 	// An update of the showing notification (same id) is not a new drop-in and does not end it.
@@ -662,5 +673,189 @@ test('notification drop-ins: shown once really on screen, ended when they expire
 	assert.equal(marks().at(-1), 'ended 1');
 	assert.equal(marks().filter(m => m === 'ended 1').length, 1);
 	ext.disable();
+	teardown();
+});
+
+// ---- true fullscreen: maximized windows keep the island, the top-edge barrier reveals it ------------------
+
+const root = () => Main.layoutManager.uiGroup.children.find(c => c.name === 'island-root');
+const hit = (dy = -70) => [...world.barriers][0].emit('hit', {dx: 0, dy, time: world.now});
+
+async function enabled() {
+	const ext = setup();
+	_resetGreetingForTests();
+	setSetting('org.gnome.shell.extensions.island', 'greeting-enabled', false);
+	ext.enable();
+	await settleAsync();
+	return ext;
+}
+
+test('fullscreen: a maximized (monitor-sized) window does not hide the island; an is_fullscreen window does', async () => {
+	const ext = await enabled();
+	const win = addWindow();
+	Main.layoutManager.primaryMonitor.inFullscreen = true;       // what mutter says for a maximized window here
+	fakeGlobal.display.emit('in-fullscreen-changed');
+	fakeGlobal.display.focus_window = win;
+	fakeGlobal.display.emit('notify::focus-window');
+	assert.equal(root().opacity, 255);
+	assert.equal(pill().reactive, true);
+	assert.equal(ext._state.blocked.fullscreen, false);
+	assert.equal(world.barriers.size, 0, 'no barrier unless a true fullscreen window hides the island');
+	setFullscreen(win, true);
+	assert.equal(root().opacity, 0);
+	assert.equal(root().translation_y < 0, true, 'slides up');
+	assert.equal(pill().reactive, false, 'no clickable island under the fullscreen window');
+	assert.equal(ext._state.blocked.fullscreen, true);
+	assert.equal(world.barriers.size, 1);
+	const b = [...world.barriers][0];
+	assert.deepEqual([b.x1, b.x2, b.y1, b.y2, b.directions], [0, 3440, 0, 0, Meta.BarrierDirection.POSITIVE_Y]);
+	setFullscreen(win, false);
+	assert.equal(root().opacity, 255);
+	assert.equal(root().translation_y, 0);
+	assert.equal(pill().reactive, true);
+	assert.equal(world.barriers.size, 0, 'barrier destroyed on unhide');
+	ext.disable();
+	teardown();
+});
+
+test('fullscreen: only a window on the primary monitor, active workspace, not minimized and on top counts', async () => {
+	const ext = await enabled();
+	const other = addWindow({workspace: 1});
+	setFullscreen(other, true);
+	assert.equal(root().opacity, 255, 'fullscreen on another workspace');
+	fakeGlobal.workspace_manager.active = 1;
+	fakeGlobal.workspace_manager.emit('active-workspace-changed');
+	assert.equal(root().opacity, 0, 'switching to that workspace hides the island');
+	fakeGlobal.workspace_manager.active = 0;
+	fakeGlobal.workspace_manager.emit('active-workspace-changed');
+	assert.equal(root().opacity, 255);
+	const away = addWindow({monitor: 1});
+	setFullscreen(away, true);
+	assert.equal(root().opacity, 255, 'fullscreen on another monitor');
+	const full = addWindow();
+	setFullscreen(full, true);
+	assert.equal(root().opacity, 0);
+	full.minimized = true;
+	full.emit('notify::minimized');
+	assert.equal(root().opacity, 255, 'minimized');
+	full.minimized = false;
+	full.emit('notify::minimized');
+	assert.equal(root().opacity, 0);
+	// another normal window above it, and the fullscreen window not focused: it is covered
+	const above = addWindow();
+	fakeGlobal.display.focus_window = above;
+	fakeGlobal.display.emit('restacked');
+	assert.equal(root().opacity, 255, 'covered by a window above it');
+	fakeGlobal.display.windows = fakeGlobal.display.windows.filter(w => w !== above);
+	fakeGlobal.display.focus_window = full;
+	fakeGlobal.display.emit('restacked');
+	assert.equal(root().opacity, 0);
+	// the fullscreen window closes
+	full.emit('unmanaged');
+	fakeGlobal.display.windows = fakeGlobal.display.windows.filter(w => w !== full);
+	fakeGlobal.display.emit('restacked');
+	assert.equal(root().opacity, 255);
+	assert.equal(world.barriers.size, 0);
+	ext.disable();
+	assert.equal(leftovers().connections, 0);
+	teardown();
+});
+
+test('fullscreen: the barrier trigger reveals the island, it hides 600 ms after the pointer left it', async () => {
+	const ext = await enabled();
+	const win = addWindow();
+	setFullscreen(win, true);
+	world.pointer = {x: 1000, y: 500};
+	assert.equal(root().opacity, 0);
+	world.keybindings.get('toggle-shortcut')();
+	assert.equal(ext._state.expanded, false, 'Ctrl+Alt+K is ignored while hidden');
+	hit(-30);
+	assert.equal(root().opacity, 0, 'a small push does not reveal');
+	hit(-40);
+	assert.equal(root().opacity, 255, 'enough pressure reveals');
+	assert.equal(root().translation_y, 0);
+	assert.equal(pill().reactive, true);
+	assert.equal(ext._state.blocked.fullscreen, true, 'alerts still wait');
+	world.pointer = {x: 1720, y: 2};                     // at the top edge strip: stays
+	advance(2000);
+	assert.equal(root().opacity, 255);
+	world.pointer = {x: 1720, y: 40};                    // on the pill (15 + 56 high)
+	advance(2000);
+	assert.equal(root().opacity, 255, 'pointer on the island keeps it');
+	world.pointer = {x: 1000, y: 500};                   // left both
+	advance(400);
+	assert.equal(root().opacity, 255, 'not yet');
+	advance(400);
+	assert.equal(root().opacity, 0, 'hidden about 600 ms after leaving');
+	assert.equal(pill().reactive, false);
+	assert.equal(world.barriers.size, 1, 'barrier stays while fullscreen goes on');
+	[...world.barriers][0].emit('left', {});             // pointer left the barrier (real mutter does this)
+	hit();                                               // can be revealed again
+	assert.equal(root().opacity, 255);
+	// expanded: stays open however long the pointer is away
+	world.pointer = {x: 1720, y: 40};
+	ext._actions.run('island.expand');
+	world.pointer = {x: 1000, y: 500};
+	advance(5000);
+	assert.equal(root().opacity, 255, 'expanded island is not hidden');
+	ext._actions.run('island.close');
+	advance(400);
+	assert.equal(root().opacity, 255);
+	advance(400);
+	assert.equal(root().opacity, 0, 'after Esc / click outside the 600 ms start');
+	ext.disable();
+	assert.equal(world.barriers.size, 0);
+	teardown();
+});
+
+test('fullscreen: the reveal ends when the fullscreen window goes; barrier is rebuilt on monitors-changed', async () => {
+	const ext = await enabled();
+	const win = addWindow();
+	setFullscreen(win, true);
+	const first = [...world.barriers][0];
+	Main.layoutManager.primaryMonitor = {x: 0, y: 0, width: 2560, height: 1440, index: 0, inFullscreen: false};
+	Main.layoutManager.monitors = [Main.layoutManager.primaryMonitor];
+	Main.layoutManager.emit('monitors-changed');
+	assert.equal(first.destroyed, true);
+	assert.equal(world.barriers.size, 1);
+	assert.equal([...world.barriers][0].x2, 2560);
+	hit();
+	assert.equal(root().opacity, 255);
+	setFullscreen(win, false);
+	assert.equal(world.barriers.size, 0);
+	assert.equal(root().opacity, 255);
+	setFullscreen(win, true);
+	assert.equal(root().opacity, 0, 'hidden again, not left revealed');
+	ext.disable();
+	teardown();
+});
+
+test('fullscreen: 20 enable/disable cycles with a fullscreen window leave no barrier, timer or connection', async () => {
+	for (let i = 0; i < 20; i++) {
+		const ext = await enabled();
+		const win = addWindow();
+		setFullscreen(win, true);
+		if (i % 2) {
+			hit();
+		}
+		assert.equal(world.barriers.size, 1);
+		ext.disable();
+		assert.equal(world.barriers.size, 0, `cycle ${i}`);
+		assert.equal(leftovers().timers, 0);
+		assert.equal(leftovers().connections, 0);
+		teardown();
+	}
+	// already fullscreen when the extension enables (lock/unlock re-enable): hidden at once
+	const ext = setup();
+	const win = new Meta.Window({fullscreen: true});
+	fakeGlobal.display.windows.push(win);
+	fakeGlobal.display.focus_window = win;
+	ext.enable();
+	await settleAsync();
+	assert.equal(root().opacity, 0);
+	assert.equal(world.barriers.size, 1);
+	ext.disable();
+	assert.equal(world.barriers.size, 0);
+	assert.equal(leftovers().connections, 0);
 	teardown();
 });

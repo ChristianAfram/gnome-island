@@ -13,6 +13,8 @@ export const world = {
 	settingsObjects: new Set(),
 	clock: {hour: 15, minute: 42, second: 10, microsecond: 0},
 	logs: [],
+	barriers: new Set(),        // live Meta.Barrier fakes
+	pointer: {x: 0, y: 500},
 	resetters: [],
 };
 
@@ -211,12 +213,28 @@ export class FakeActor extends Emitter {
 // Global stage / display / compositor (the shell's `global`).
 class FakeStage extends FakeActor {}
 class FakeDisplay extends Emitter {
+	constructor() {
+		super();
+		this.windows = [];          // bottom to top
+		this.focus_window = null;
+	}
 	get_current_time() { return Math.round(world.now); }
+	list_all_windows() { return [...this.windows]; }
+	sort_windows_by_stacking(list) { return this.windows.filter(w => list.includes(w)); }
+}
+class FakeWorkspaceManager extends Emitter {
+	constructor() {
+		super();
+		this.active = 0;
+	}
+	get_active_workspace() { return {index: this.active}; }
 }
 
 export const fakeGlobal = {
 	stage: new FakeStage({_fixture: true}),
 	display: new FakeDisplay(),
+	workspace_manager: new FakeWorkspaceManager(),
+	get_pointer: () => [world.pointer.x, world.pointer.y, 0],
 	compositor: {get_laters: () => ({add: () => 1, remove: () => {}})},
 	get_current_time: () => Math.round(world.now),
 };
@@ -312,13 +330,18 @@ export function reset() {
 	world.connections = new Set();
 	world.actors = new Set();
 	world.timelines = new Set();
+	world.barriers = new Set();
+	world.pointer = {x: 0, y: 500};
+	fakeGlobal.display.windows = [];
+	fakeGlobal.display.focus_window = null;
+	fakeGlobal.workspace_manager.active = 0;
 	world.keybindings = new Map();
 	world.settingsObjects = new Set();
 	world.clock = {hour: 15, minute: 42, second: 10, microsecond: 0};
 	world.logs = [];
 	defaultSettings();
 	// stage/display keep their identity; drop their handlers
-	for (const em of [fakeGlobal.stage, fakeGlobal.display]) {
+	for (const em of [fakeGlobal.stage, fakeGlobal.display, fakeGlobal.workspace_manager]) {
 		em._handlers = new Map();
 	}
 	for (const r of world.resetters) {
