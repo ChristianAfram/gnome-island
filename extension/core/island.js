@@ -14,13 +14,33 @@ import Cairo from 'cairo';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {
-    sizeFor, hoverSize, cornerPath, IDLE, TOP_OFFSET, BAND_HEIGHT, OVERVIEW_FADE_MS, CORNER_SMOOTHING,
-    CONTENT_OUT_BLUR, CONTENT_IN_BLUR, FULLSCREEN_HIDE_MS, FULLSCREEN_SHOW_MS, DOTS, dotsWidth, withPrivacy, dotsPlace, dotsHeaderInset, dotsEase,
+    sizeFor, scaleSize, cornerPath, IDLE, COMPACT, TOP_OFFSET, BAND_HEIGHT, OVERVIEW_FADE_MS, CORNER_SMOOTHING, HOVER_SCALE,
+    PRESS_SCALE, CONTENT_OUT_BLUR, CONTENT_IN_BLUR, CONTENT_IN_DELAY_MS, FULLSCREEN_HIDE_MS, FULLSCREEN_SHOW_MS, DOTS, dotsWidth,
+    withPrivacy, dotsPlace, dotsHeaderInset, dotsEase,
 } from '../lib/geometry.js';
-import {MorphModel, FrameTicker} from './morph.js';
+import {MorphModel, FrameTicker, Crossfade} from './morph.js';
 import {createFallbackView} from './fallback-view.js';
 
 const BLACK = [0, 0, 0, 1];
+// Card content follows the shape's width (mock draw(): scale = w / card.w, clamped).
+const CARD_SCALE_MIN = 0.3;
+const CARD_SCALE_MAX = 1.06;
+// Privacy dots leaving: the overlay fades out before its view is destroyed.
+const DOTS_OUT_MS = 300;
+const QUIET_FADE_MS = 200;
+const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// org.gnome.desktop.interface enable-animations (St.Settings mirrors it): off means every change is instant.
+export function animationsEnabled() {
+    try {
+        return St.Settings?.get?.()?.enable_animations !== false;
+    } catch {
+        return true;
+    }
+}
+
+// Clutter's ease-out-quint, or ease-out-cubic on a Clutter without it.
+const EASE_OUT_QUINT = () => Clutter.AnimationMode.EASE_OUT_QUINT ?? Clutter.AnimationMode.EASE_OUT_CUBIC;
 
 export function drawPath(cr, cmds) {
     for (const c of cmds) {
@@ -101,6 +121,10 @@ export class Island {
         this._dotsAt = null;           // {right, cy} where the dots box is now
         this._dotsAnim = null;         // {from, to, t} 420 ms move between pill end and card header
         this._dotsTarget = null;       // {mode, kind} the dots are placed for
+        this._overlayOut = null;       // {t} ms into the overlay's fade-out (dots all gone)
+        this._bubbleLeaving = null;    // {key, view, size} bubble content fading out after a swap
+        this._bubbleFade = new Crossfade();
+        this._pressed = false;
         this._spec = null;
         this._hover = false;
         this._hiddenForOverview = false;
@@ -146,6 +170,10 @@ export class Island {
         this._ticker = new FrameTicker(root, this._wrap(dt => this._frame(dt), 'morph frame'));
 
         Main.layoutManager.addChrome(root, {affectsStruts: false, trackFullscreen: false});
+        // Over a monitor-sized (maximized) window mutter unredirects it and stops drawing chrome; like the
+        // stock OSD and popups we hold one disable_unredirect while shown (released in true fullscreen).
+        this._unredirectHeld = false;
+        this._holdUnredirect(true);
         this._reg.connect(Main.layoutManager, 'monitors-changed', () => this.place(), 'island monitors-changed');
         this.place();
         this._apply();
@@ -236,6 +264,15 @@ export class Island {
             this.render(this._spec);
     }
 
+    // Press feedback (mock render(): a pressed pill shrinks to 96.5 % with the hover spring, back on release).
+    setPressed(pressed) {
+        if (this._pressed === !!pressed)
+            return;
+        this._pressed = !!pressed;
+        if (this._spec)
+            this.render(this._spec);
+    }
+
     /**
      * spec: output of IslandState.layout() — {mainKind, mainMode, mainData, bubble, bubbleData, overlay}.
      */
@@ -249,12 +286,18 @@ export class Island {
         // un-widened size and place (mock render(): extra = dotsW + 16, --dx).
         const dotsN = spec.overlay ? ['screencast', 'mic', 'camera'].filter(k => spec.overlay[k]).length : 0;
         const base = sizeFor(spec.mainMode, spec.mainKind, this._preferred(view, spec.mainMode));
+        const pillMode = spec.mainMode === 'idle' || spec.mainMode === 'compact';
+        // Pill content (compact, idle, the greeting) spans the shape and follows its ends every frame (mock
+        // .slot.pill: left 0, right 0); cards keep their own size, centred, and scale with the shape's width.
+        const pill = pillMode || base.h <= COMPACT.h + 0.5;
         let size = withPrivacy(base, spec.mainMode, spec.mainKind, dotsN);
         let content = base;
-        if (this._hover && (spec.mainMode === 'idle' || spec.mainMode === 'compact')) {
-            size = hoverSize(size);
-            content = hoverSize(base);
+        const f = pillMode ? (this._hover ? HOVER_SCALE : 1) * (this._pressed && !spec.bubble ? PRESS_SCALE : 1) : 1;
+        if (f !== 1) {
+            size = scaleSize(size, f);
+            content = scaleSize(base, f);
         }
+        const inset = {l: size.lead - (content.lead ?? (content.w - IDLE.w) / 2), t: size.trail - (content.trail ?? (content.w - IDLE.w) / 2)};
         if (!this._main || this._main.key !== key) {
             if (this._leaving && this._leaving.key !== key)
                 this._detach(this._leaving);
@@ -262,32 +305,46 @@ export class Island {
             const outFrom = this._main ? this._morph.fade.inOpacity : 1;
             const first = !this._main;
             this._leaving = this._main && this._main.key !== key ? this._main : null;
-            this._main = {key, view, size: content};
+            if (this._leaving)
+                this._leaving.insetNow = {...this._morph.contentInset};   // it keeps the insets it had
+            this._main = {key, view, size: content, pill};
             this._attach(this._content, view);
             view.setVisibleProgress?.(0);
             this._update(view, spec.mainData);
             this._mainData = spec.mainData;
-            this._morph.setMain(size, {contentChanged: true, firstContent: first, outFrom});
+            this._morph.setMain(size, {contentChanged: true, firstContent: first, outFrom, inset});
         } else {
-            const hoverOnly = this._main.hover !== this._hover;
+            const hoverOnly = this._main.f !== f;
             this._main.size = content;
+            this._main.pill = pill;
             if (spec.mainData !== this._mainData) {
                 this._update(view, spec.mainData);
                 this._mainData = spec.mainData;
             }
-            this._morph.setMain(size, {hover: hoverOnly});
+            this._morph.setMain(size, {hover: hoverOnly, inset});
         }
-        this._main.hover = this._hover;
+        this._main.f = f;
 
         // Bubble.
         if (spec.bubble) {
             const b = this._view(spec.bubble, 'bubble');
             const bsize = sizeFor('bubble', spec.bubble, this._preferred(b.view, 'bubble'));
             if (!this._bubble || this._bubble.key !== b.key) {
-                if (this._bubble)
-                    this._detach(this._bubble);
+                if (this._bubbleLeaving && this._bubbleLeaving.key !== b.key)
+                    this._detach(this._bubbleLeaving);
+                this._bubbleLeaving = null;
+                // A swap while the bubble shows: the old content fades out and the new one in (mock bub.show).
+                if (this._bubble && this._morph.bubbleState.visible && this._morph.bubbleContentOpacity > 0) {
+                    this._bubbleLeaving = this._bubble;
+                    this._bubbleFade.start(CONTENT_IN_DELAY_MS, this._bubbleFade.inOpacity);
+                } else {
+                    if (this._bubble)
+                        this._detach(this._bubble);
+                    this._bubbleFade.finish();
+                }
                 this._bubble = {key: b.key, view: b.view, size: bsize};
                 this._attach(this._bubbleContent, b.view);
+                b.view.setVisibleProgress?.(0);
                 this._update(b.view, spec.bubbleData);
                 this._bubbleData = spec.bubbleData;
             } else {
@@ -304,6 +361,11 @@ export class Island {
 
         // Privacy dots overlay: pill end or card header row (mock .dots), moving between them in 420 ms.
         if (spec.overlay) {
+            if (this._overlay && this._overlayOut) {
+                // back before it finished leaving: fade it in again from where it is
+                this._overlayOut = null;
+                this._overlay.view.setVisibleProgress?.(1);
+            }
             if (!this._overlay) {
                 const o = this._view('privacy', 'overlay');
                 this._overlay = o;
@@ -318,10 +380,10 @@ export class Island {
             if (t && (t.mode !== spec.mainMode || t.kind !== spec.mainKind) && this._dotsAt)
                 this._dotsAnim = {from: {...this._dotsAt}, t: 0};
             this._dotsTarget = {mode: spec.mainMode, kind: spec.mainKind};
-        } else if (this._overlay) {
-            this._destroyView(this._overlay.key);
-            this._overlay = null;
-            this._dotsAt = this._dotsAnim = this._dotsTarget = null;
+        } else if (this._overlay && !this._overlayOut) {
+            // The last dot went: the dots fade out where they are, then the view goes (_frame).
+            this._overlayOut = {t: 0};
+            this._dotsTarget = {mode: spec.mainMode, kind: spec.mainKind};
         }
         // The card's trailing header item makes room for the dots (mock --dotsw).
         if (this._main.inset !== dotsN || this._main.insetView !== view) {
@@ -329,10 +391,47 @@ export class Island {
             this._main.insetView = view;
             this._call(view, 'setPrivacyInset', dotsHeaderInset(dotsN));
         }
-        this._dotsN = dotsN;
+        if (dotsN)
+            this._dotsN = dotsN;          // a leaving overlay keeps its box width while it fades
 
+        // Reduced motion, or nobody can see the island (true fullscreen, quiet, faded out for the overview): every
+        // change lands at once and no clock runs.
+        if (!animationsEnabled() || this._hiddenForFullscreen || this.quiet ||
+            (this._hiddenForOverview && this._inner.opacity === 0)) {
+            this._finishAll();
+            return;
+        }
         this._ticker.start();
         this._apply();
+    }
+
+    // Every running motion jumps to its end (reduced motion, tests).
+    _finishAll() {
+        this._morph.snap();
+        this._dotsAnim = null;
+        this._bubbleFade.finish();
+        if (this._overlayOut)
+            this._dropOverlay();
+        this._apply();
+        if (this._leaving) {
+            this._detach(this._leaving);
+            this._leaving = null;
+        }
+        if (this._bubbleLeaving) {
+            this._detach(this._bubbleLeaving);
+            this._bubbleLeaving = null;
+        }
+        this._ticker?.stop();
+        this._sweep();
+    }
+
+    _dropOverlay() {
+        if (this._overlay)
+            this._destroyView(this._overlay.key);
+        this._overlay = null;
+        this._overlayOut = null;
+        this._dotsN = 0;
+        this._dotsAt = this._dotsAnim = this._dotsTarget = null;
     }
 
     // Per-frame tick from the ticker (also runs from tests with a fake dt).
@@ -345,10 +444,22 @@ export class Island {
             else
                 moving = true;
         }
+        if (this._overlayOut) {
+            this._overlayOut.t += dt * 1000;
+            moving = true;
+        }
+        if (!this._bubbleFade.step(dt * 1000))
+            moving = true;
         this._apply();
+        if (this._overlayOut && this._overlayOut.t >= DOTS_OUT_MS)
+            this._dropOverlay();
         if (this._morph.fade.done && this._leaving) {
             this._detach(this._leaving);
             this._leaving = null;
+        }
+        if (this._bubbleFade.done && this._bubbleLeaving) {
+            this._detach(this._bubbleLeaving);
+            this._bubbleLeaving = null;
         }
         if (!moving) {
             this._ticker.stop();
@@ -377,7 +488,7 @@ export class Island {
         }
         for (const key of [...this._views.keys()]) {
             if (key !== this._main?.key && key !== this._bubble?.key && key !== this._overlay?.key &&
-                key !== this._leaving?.key)
+                key !== this._leaving?.key && key !== this._bubbleLeaving?.key)
                 this._destroyView(key);
         }
     }
@@ -399,30 +510,13 @@ export class Island {
         this._shape.queue_repaint();
         this._content.set_size(w, h);
 
-        // Content keeps its final layout (anchored at the idle pill's centre and the top edge) and is
-        // revealed by the shape; the arriving content scales up while it fades in.
-        const fade = this._morph.fade;
-        for (const [entry, arriving] of [[this._main, true], [this._leaving, false]]) {
-            if (!entry)
-                continue;
-            const a = entry.view.actor;
-            if (!a)
-                continue;
-            const tw = Math.round(entry.size.w);
-            const th = Math.round(entry.size.h);
-            const lead = entry.size.lead ?? (entry.size.w - IDLE.w) / 2;
-            a.set_size(tw, th);
-            a.set_position(Math.round(mw / 2 - IDLE.w / 2 - lead) - x, half);
-            if (arriving) {
-                a.set_pivot_point?.(0.5, 0);
-                a.set_scale?.(fade.inScale, fade.inScale);
-                entry.view.setVisibleProgress?.(fade.inOpacity);
-                this._blur(a, fade.inBlur, CONTENT_IN_BLUR);
-            } else {
-                this._blur(a, fade.outBlur, CONTENT_OUT_BLUR);
-                entry.view.setVisibleProgress?.(fade.outOpacity);
-            }
-        }
+        // Pill content spans the shape and follows its ends every frame (mock .slot.pill: left 0, right 0, top
+        // --vo): lead content stays at the leading inset, trail content at the trailing inset of the CURRENT size,
+        // through hover, morphs, the bulge, the split and the dots. Card content keeps its size, centred, and
+        // scales with the shape's width (mock draw(): scale = w / card.w); a leaving card keeps its last scale.
+        const vo = Math.round(clampN((sh.h - COMPACT.h) / 2, -6, 6));
+        this._placeContent(this._main, true, sh, w, x, half, vo);
+        this._placeContent(this._leaving, false, sh, w, x, half, vo);
 
         if (this._overlay && this._dotsTarget) {
             const a = this._overlay.view.actor;
@@ -438,6 +532,16 @@ export class Island {
             a?.set_size(dw, DOTS.size);
             a?.set_position(Math.round(w - at.right - dw), Math.round(at.cy - DOTS.size / 2));
             this._overlayBox.set_size(w, h);
+            if (this._overlayOut) {
+                // the dots shrink and fade where they are (mock dotIn backwards)
+                const u = Math.min(1, this._overlayOut.t / DOTS_OUT_MS);
+                const k = 1 - u * u * (3 - 2 * u);
+                this._overlay.view.setVisibleProgress?.(k);
+                a?.set_pivot_point?.(1, 0.5);
+                a?.set_scale?.(0.2 + 0.8 * k, 0.2 + 0.8 * k);
+            } else {
+                a?.set_scale?.(1, 1);
+            }
         }
 
         // Bubble and the neck between it and the pill.
@@ -452,12 +556,10 @@ export class Island {
             this._bubbleShape.set_size(bw, bh);
             this._bubbleShape.queue_repaint();
             this._bubbleContent.set_size(bw, bh);
-            const ba = this._bubble.view.actor;
-            const tw = Math.round(this._bubble.size.w);
-            ba?.set_size(tw, Math.round(this._bubble.size.h));
-            ba?.set_position(Math.round((bw - tw) / 2), 0);
-            const shown = b.neck === 0 ? 1 : 0;
-            this._bubble.view.setVisibleProgress?.(shown);
+            // Bubble content: centred, in with the split timeline (mock bub.show at phase B), crossfaded on a swap.
+            const split = this._morph.bubbleContentOpacity;
+            this._placeBubbleContent(this._bubble, true, split, bw, bh);
+            this._placeBubbleContent(this._bubbleLeaving, false, split, bw, bh);
             this.bubble.show();
 
             const ov = 0.69 * this._bubbleR;
@@ -476,6 +578,52 @@ export class Island {
             this._bridge.hide();
             this._bridgeT = 0;
         }
+    }
+
+    // One content entry on this frame (no allocations: called twice per frame from _apply).
+    _placeContent(entry, arriving, sh, w, x, half, vo) {
+        const a = entry?.view.actor;
+        if (!a)
+            return;
+        const fade = this._morph.fade;
+        if (entry.pill) {
+            const ins = arriving ? this._morph.contentInset : entry.insetNow;
+            const l = ins ? Math.round(ins.l) : 0;
+            a.set_position(l, vo);
+            a.set_size(Math.max(1, w - l - (ins ? Math.round(ins.t) : 0)), COMPACT.h);
+            if (arriving)
+                a.set_scale?.(1, 1);
+        } else {
+            const lead = entry.size.lead ?? (entry.size.w - IDLE.w) / 2;
+            a.set_size(Math.round(entry.size.w), Math.round(entry.size.h));
+            a.set_position(Math.round(this._monitorWidth / 2 - IDLE.w / 2 - lead) - x, half);
+            if (arriving) {
+                const k = clampN(sh.w / Math.max(1, entry.size.w), CARD_SCALE_MIN, CARD_SCALE_MAX);
+                a.set_pivot_point?.(0.5, 0);
+                a.set_scale?.(k, k);
+            }
+        }
+        if (arriving) {
+            entry.view.setVisibleProgress?.(fade.inOpacity);
+            this._blur(a, fade.inBlur, CONTENT_IN_BLUR);
+        } else {
+            this._blur(a, fade.outBlur, CONTENT_OUT_BLUR);
+            entry.view.setVisibleProgress?.(fade.outOpacity);
+        }
+    }
+
+    // Bubble content: centred, in with the split timeline (mock bub.show at phase B), crossfaded on a swap.
+    _placeBubbleContent(entry, arriving, split, bw, bh) {
+        if (!entry)
+            return;
+        const bf = this._bubbleFade;
+        const ba = entry.view.actor;
+        const tw = Math.round(entry.size.w);
+        ba?.set_size(tw, Math.round(entry.size.h));
+        ba?.set_position(Math.round((bw - tw) / 2), Math.round((bh - entry.size.h) / 2));
+        entry.view.setVisibleProgress?.(split * (arriving ? bf.inOpacity : bf.outOpacity));
+        if (ba)
+            this._blur(ba, arriving ? Math.max(1 - split, bf.inBlur) : bf.outBlur, arriving ? CONTENT_IN_BLUR : CONTENT_OUT_BLUR);
     }
 
     // Blur on leaving content (0 -> CONTENT_OUT_BLUR) and on arriving content (CONTENT_IN_BLUR -> 0), Shell.BlurEffect in
@@ -506,7 +654,7 @@ export class Island {
         this._inner.ease({
             opacity: hidden ? 0 : 255,
             duration: OVERVIEW_FADE_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,     // a whole-island fade: quint drops 35 % in the first frame
         });
     }
 
@@ -525,21 +673,35 @@ export class Island {
         if (!this.root || this._hiddenForFullscreen === !!hidden)
             return;
         this._hiddenForFullscreen = !!hidden;
+        this._holdUnredirect(!hidden);
         this._syncReactive();
         if (this.quiet)
             return;
         const away = -(TOP_OFFSET + IDLE.h + 8);
         this.root.remove_all_transitions();
+        // Hidden, the inner group is unmapped too, so the views' frame clocks (waveform, pulse) stop; a motion
+        // still running lands at its end. The root is chrome whose visibility the layout manager owns: never hide it.
+        const park = () => {
+            if (this._hiddenForFullscreen && this.root) {
+                this._finishAll();
+                this._inner.hide();
+            }
+        };
+        if (!hidden)
+            this._inner.show();
         if (instant) {
             this.root.opacity = hidden ? 0 : 255;
             this.root.translation_y = hidden ? away : 0;
+            if (hidden)
+                park();
             return;
         }
         this.root.ease({
             opacity: hidden ? 0 : 255,
             translation_y: hidden ? away : 0,
             duration: hidden ? FULLSCREEN_HIDE_MS : FULLSCREEN_SHOW_MS,
-            mode: hidden ? Clutter.AnimationMode.EASE_IN_QUAD : Clutter.AnimationMode.EASE_OUT_QUAD,
+            mode: hidden ? Clutter.AnimationMode.EASE_IN_QUAD : EASE_OUT_QUINT(),
+            onComplete: hidden ? park : undefined,
         });
     }
 
@@ -577,9 +739,21 @@ export class Island {
         this._factory = factory;
         if (!this.root)
             return;
-        for (const key of [...this._views.keys()])
-            this._destroyView(key);
-        this._main = this._leaving = this._bubble = this._overlay = null;
+        // The content showing now (the built-in clock, usually) stays on screen and crossfades into the new view
+        // instead of vanishing: it is kept under its own key until its fade-out ends.
+        const keep = this._main;
+        for (const key of [...this._views.keys()]) {
+            if (key !== keep?.key)
+                this._destroyView(key);
+        }
+        if (keep) {
+            this._views.delete(keep.key);
+            keep.key = `${keep.key}:replaced`;
+            this._views.set(keep.key, keep.view);
+        }
+        this._main = keep;
+        this._leaving = this._bubble = this._bubbleLeaving = this._overlay = null;
+        this._overlayOut = null;
         this._mainData = this._bubbleData = undefined;
         if (this._spec)
             this.render(this._spec);
@@ -593,14 +767,24 @@ export class Island {
         this.quiet = true;
         this._ticker?.stop();
         this.root.remove_all_transitions();
-        this.root.opacity = 0;
+        // fades out (a short ease, no frame clock of ours involved); instant with animations off
+        const park = () => {
+            if (this.quiet && this.root)
+                this._inner.hide();      // unmapped: the views' frame clocks stop too
+        };
+        if (animationsEnabled() && typeof this.root.ease === 'function') {
+            this.root.ease({opacity: 0, duration: QUIET_FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC, onComplete: park});
+        } else {
+            this.root.opacity = 0;
+            park();
+        }
         this._syncReactive();
     }
 
     // Jump to the target at once (tests, reduced motion).
     snap() {
-        this._morph?.snap();
-        this._apply();
+        if (this._morph)
+            this._finishAll();
     }
 
     get morph() {
@@ -611,14 +795,27 @@ export class Island {
         return this._main?.view ?? null;
     }
 
+    _holdUnredirect(hold) {
+        if (this._unredirectHeld === hold)
+            return;
+        const c = global.compositor;
+        if (hold)
+            c?.disable_unredirect?.();
+        else
+            c?.enable_unredirect?.();
+        this._unredirectHeld = hold;
+    }
+
     destroy() {
         if (!this.root)
             return;
+        this._holdUnredirect(false);
         this._ticker?.destroy();
         this._ticker = null;
         for (const key of [...this._views.keys()])
             this._destroyView(key);
-        this._main = this._leaving = this._bubble = this._overlay = null;
+        this._main = this._leaving = this._bubble = this._bubbleLeaving = this._overlay = null;
+        this._overlayOut = null;
         const root = this.root;
         this.root = null;
         if (root.get_parent())

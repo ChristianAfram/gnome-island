@@ -155,7 +155,7 @@ export class PanelHide {
         pb.ease({
             translation_y: this._target(),
             duration: PANEL_SLIDE_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            mode: Clutter.AnimationMode.EASE_OUT_QUINT ?? Clutter.AnimationMode.EASE_OUT_CUBIC,
         });
         this._onOverview?.(showing);
     }

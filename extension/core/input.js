@@ -18,7 +18,8 @@ export class Input {
     /**
      * @param registry core/registry.js Registry (owns every connection and timer)
      * @param opts {pill, bubble, stage, escBinding: {add(fn), remove()} | null,
-     *              onHover(bool), onClick(), onLongPress(), onBubbleClick(), onSecondaryClick(), onClose()}
+     *              onHover(bool), onPressChange(bool), onClick(), onLongPress(), onBubbleClick(), onSecondaryClick(),
+     *              onClose()}
      * Right button (3) on the pill or the bubble: onSecondaryClick on release over the same actor.
      */
     constructor(registry, opts) {
@@ -119,6 +120,7 @@ export class Input {
     _press() {
         this._cancelPress();
         this._pressed = true;
+        this._o.onPressChange?.(true);
         this._longFired = false;
         this._pressTimer = this._reg.timeout(this.longPressMs, () => {
             this._pressTimer = 0;
@@ -126,6 +128,7 @@ export class Input {
                 return;
             this._longFired = true;
             this._pressed = false;
+            this._o.onPressChange?.(false);
             this._o.onLongPress?.();
         }, 'long-press');
     }
@@ -135,10 +138,13 @@ export class Input {
             return;     // long press already fired, or the press was cancelled
         this._pressed = false;
         this._pressTimer = this._reg.clearTimer(this._pressTimer);
+        this._o.onPressChange?.(false);
         this._o.onClick?.();
     }
 
     _cancelPress() {
+        if (this._pressed)
+            this._o.onPressChange?.(false);
         this._pressed = false;
         this._pressTimer = this._reg.clearTimer(this._pressTimer);
     }

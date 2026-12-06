@@ -5,7 +5,7 @@
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 
-import {BaseView, binBox, drawingArea, glyphGicon, leadSlot, margins} from './common.js';
+import {BaseView, animationsEnabled, binBox, drawingArea, glyphGicon, leadSlot, margins} from './common.js';
 import {drawBar} from './draw.js';
 import {GLYPH, HBAR, WINGS, BUBBLE_W} from './metrics.js';
 import {clamp, cubicBezier, hudGlyph} from './model.js';
@@ -78,7 +78,7 @@ export class HudView extends BaseView {
             this._from = this._shown;
             this._t0 = null;
             this._t = 0;
-            if (this._visible > 0 && this._bar) {
+            if (this._visible > 0 && this._bar && animationsEnabled()) {
                 this._syncAnimation();
             } else {
                 this._shown = level;

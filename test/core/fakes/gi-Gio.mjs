@@ -21,6 +21,11 @@ class Settings extends Emitter {
 	get_int(k) { return Number(this._get(k)); }
 	set_boolean(k, v) { world.settings.get(this.schema_id).set(k, !!v); this.emit(`changed::${k}`, k); }
 }
+// A path-only file (views look up their icons next to their own module).
+function fakeFile(p) {
+	return {path: p, get_path: () => p, get_parent: () => fakeFile(p.replace(/\/[^/]*$/, '')),
+		get_child: n => fakeFile(`${p}/${n}`)};
+}
 class Cancellable { constructor() { this.cancelled = false; } cancel() { this.cancelled = true; } is_cancelled() { return this.cancelled; } }
 export default {
 	Settings, Cancellable,
@@ -29,5 +34,9 @@ export default {
 	IOErrorEnum: {CANCELLED: 19},
 	DBusProxyFlags: {NONE: 0},
 	DBus: {session: {}, system: {}},
-	File: {new_for_path: p => ({get_path: () => p})},
+	File: {
+		new_for_path: p => fakeFile(p),
+		new_for_uri: uri => fakeFile(new URL(uri).pathname),
+	},
+	FileIcon: class { constructor({file}) { this.file = file; } to_string() { return this.file.get_path(); } },
 };

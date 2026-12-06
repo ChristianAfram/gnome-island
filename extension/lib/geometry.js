@@ -3,6 +3,7 @@
 
 export const TOP_OFFSET = 15;
 export const HOVER_SCALE = 1.06;
+export const PRESS_SCALE = 0.965;       // mock render(): a pressed pill shrinks to 96.5 % (with the hover spring)
 
 // Measured (docs/reference.md 6.5): stadium r = h/2 for idle, compact and minimal; expanded corners are
 // circular with r = 67; pure #000, no shadow, no keyline.
@@ -34,7 +35,7 @@ export const BAND_HEIGHT = TOP_OFFSET + CONTROL_CENTRE_MAX_H * HOVER_SCALE + 24;
 export const SPRING_COMPACT = Object.freeze({stiffness: 66.1, damping: 8.27, mass: 1});    // idle -> compact
 export const SPRING_EXPAND = Object.freeze({stiffness: 63.7, damping: 11.4, mass: 1});     // after the pinch
 export const SPRING_COLLAPSE = Object.freeze({stiffness: 109.7, damping: 16.3, mass: 1});  // back to idle
-export const SPRING_HOVER = SPRING_EXPAND;
+export const SPRING_HOVER = Object.freeze({stiffness: 158, damping: 20.1, mass: 1});      // mock SPR.hover (not measured: no hover on a phone)
 export const FULLSCREEN_HIDE_MS = 220;  // true fullscreen window: the island slides up and fades
 export const FULLSCREEN_SHOW_MS = 320;  // pointer reveal at the top edge: it slides back in
 export const PINCH_MS = 333;            // expand / content change: first contract toward idle, no overshoot
@@ -73,7 +74,7 @@ export const CLAUDE_DROP_MS = 4000;
 export const USAGE_ALERT_HOLD_MS = 5000;
 export const TIMER_DONE_HOLD_MS = 5000;
 export const GREETING_MS = 1000;
-export const OVERVIEW_FADE_MS = 200;
+export const OVERVIEW_FADE_MS = 250;      // the island fades with the overview (the shell's own overview animation is 250 ms)
 export const PANEL_SLIDE_MS = 250;
 
 // Expanded corners are circular on the device (smoothing 0). cornerPath still supports smoothing.
@@ -146,10 +147,15 @@ export function sizeFor(mode, contentKind, preferred = null) {
 
 // Hover grows the pill a little (from the top, around the centre), keeping a stadium a stadium.
 export function hoverSize(size) {
-    const w = size.w * HOVER_SCALE;
-    const h = size.h * HOVER_SCALE;
+    return scaleSize(size, HOVER_SCALE);
+}
+
+// The pill scaled by f about the idle pill's centre line (mock: tL, tR and tH times f).
+export function scaleSize(size, f) {
+    const w = size.w * f;
+    const h = size.h * f;
     const extra = (w - size.w) / 2;
-    return shape(w, h, size.r * HOVER_SCALE, (size.lead ?? (size.w - IDLE.w) / 2) + extra,
+    return shape(w, h, size.r * f, (size.lead ?? (size.w - IDLE.w) / 2) + extra,
         (size.trail ?? (size.w - IDLE.w) / 2) + extra);
 }
 

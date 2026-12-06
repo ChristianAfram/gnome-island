@@ -8,11 +8,16 @@
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 
-import {BaseView, binBox, centred, drawingArea, endText, glyph, label, leadSlot, margins, place, setText, textAt} from './common.js';
+import {BaseView, animationsEnabled, binBox, centred, drawingArea, endText, fadeSwap, glyph, label, leadSlot, margins, place, setText,
+    textAt} from './common.js';
 import {Card} from './notification.js';
 import {drawUsageRing} from './draw.js';
 import {BUBBLE_W, CARD_H, CARD_W, GLYPH, NOTE, RINGS, WINGS} from './metrics.js';
-import {claudeNeedsText, claudeSummary, pct, pulseState, relTime, resetsIn} from './model.js';
+import {claudeNeedsText, claudeSummary, cubicBezier, pct, pulseState, relTime, resetsIn} from './model.js';
+
+// Usage rings move to a new value like the mock's .ring .pr (stroke-dashoffset .6s cubic-bezier(.23,1,.32,1)).
+export const RING_MS = 600;
+const RING_EASE = cubicBezier(0.23, 1, 0.32, 1);
 
 // ---------------------------------------------------------------- needs you
 
@@ -20,7 +25,7 @@ export class ClaudeNeedsView extends BaseView {
     constructor(kind, ctx) {
         super(kind, ctx, 'island-claude-needs');
         if (this.mode === 'drop' || this.mode === 'expanded') {
-            this._card = new Card(this._root, CARD_H['claude-needs']);
+            this._card = new Card(this._root, CARD_H['claude-needs'], () => this._visible > 0, () => this.alive);
             return;
         }
         this._card = null;
@@ -89,6 +94,8 @@ export class ClaudeView extends BaseView {
         super(kind, ctx, 'island-claude');
         this._u5 = null;
         this._uw = null;
+        this._shown = [null, null];   // ring values drawn now (they ease to _u5 / _uw)
+        this._tween = null;
         if (this.mode === 'bubble') {
             centred(this._root, glyph('claude-coral', GLYPH.claude));
         } else if (this.mode === 'expanded' || this.mode === 'drop') {
@@ -98,7 +105,7 @@ export class ClaudeView extends BaseView {
             const box = new St.BoxLayout({style_class: 'island-rings', x_align: Clutter.ActorAlign.END,
                 y_align: Clutter.ActorAlign.START, x_expand: true, y_expand: true});
             margins(box, {right: RINGS.right, top: RINGS.top});
-            this._rings = [ring(RINGS.size, () => this._u5), ring(RINGS.size, () => this._uw)];
+            this._rings = [ring(RINGS.size, () => this._shown[0]), ring(RINGS.size, () => this._shown[1])];
             for (const r of this._rings)
                 box.add_child(r);
             this._root.add_child(box);
@@ -126,7 +133,7 @@ export class ClaudeView extends BaseView {
         this._ringLabels = [];
         ['5h', 'week'].forEach((name, i) => {
             const rx = CARD_W - NOTE.padX - ringsW + i * (52 + 20);
-            const r = ring(52, () => (i === 0 ? this._u5 : this._uw), {r: 10, stroke: 2.6, box: 26});
+            const r = ring(52, () => this._shown[i], {r: 10, stroke: 2.6, box: 26});
             place(r, rx, (h - 52) / 2 - 8, 52, 52);
             const l = textAt(label('island-ring-label'), rx - 10, (h - 52) / 2 + 48, 72, 16, 12);
             l.set_text(name === '5h' ? '5 h' : 'Week');
@@ -156,17 +163,80 @@ export class ClaudeView extends BaseView {
         const v = x => (typeof x === 'number' && Number.isFinite(x) ? Math.min(100, Math.max(0, x)) : null);
         this._u5 = v(data?.usage5h);
         this._uw = v(data?.usageWeek);
-        for (const r of this._rings ?? [])
-            r.queue_repaint();
+        if (this._rings)
+            this._ringsTo([this._u5, this._uw]);
         if (this._title)
             this.tick(Date.now());
+    }
+
+    _ringsTo(to) {
+        if (to[0] === this._shown[0] && to[1] === this._shown[1] && !this._tween)
+            return;
+        if (this._visible > 0 && animationsEnabled()) {
+            if (!this._clock)
+                this._animate(ms => this._ringFrame(ms));
+            this._tween = {from: this._shown.map((s, i) => (to[i] === null ? null : s ?? 0)), to, t0: null};
+            this._syncAnimation();
+        } else {
+            this._tween = null;
+            this._shown = [...to];
+            this._syncAnimation();
+            for (const r of this._rings)
+                r.queue_repaint();
+        }
+    }
+
+    _ringFrame(ms) {
+        const tw = this._tween;
+        if (!tw) {
+            this._syncAnimation();
+            return;
+        }
+        if (tw.t0 === null)
+            tw.t0 = ms;
+        const u = Math.min(1, (ms - tw.t0) / RING_MS);
+        const k = RING_EASE(u);
+        this._shown = tw.to.map((t, i) => (t === null ? null : tw.from[i] + (t - tw.from[i]) * k));
+        for (const r of this._rings)
+            r.queue_repaint();
+        if (u >= 1) {
+            this._tween = null;
+            this._shown = [...tw.to];
+            this._syncAnimation();
+        }
+    }
+
+    _wantsAnimation() {
+        return !!this._tween;
+    }
+
+    setVisibleProgress(p) {
+        super.setVisibleProgress(p);
+        if (this._visible === 0 && this._tween) {
+            // hidden mid-move: jump to the value so nothing waits on a stopped clock
+            this._shown = [...this._tween.to];
+            this._tween = null;
+            this._syncAnimation();
+            for (const r of this._rings ?? [])
+                r.queue_repaint();
+        }
     }
 
     tick(nowMs) {
         if (!this._title)
             return;
         const d = this._data ?? {};
-        setText(this._title, claudeSummary(d));
+        const title = claudeSummary(d);
+        // the sessions count changes: the line fades to the new text instead of a cut
+        if (title !== this._titleWant) {
+            const first = this._titleWant === undefined;
+            this._titleWant = title;
+            const apply = () => setText(this._title, this._titleWant);
+            if (first)
+                apply();
+            else
+                fadeSwap([this._title], apply, {visible: this._visible > 0, alive: () => this.alive});
+        }
         const r5 = resetsIn(d.resetAt5h, nowMs);
         setText(this._body, r5 ? `5 h window ${r5}` : `Week ${pct(this._uw)} used`);
         setText(this._ringLabels[0], pct(this._u5));

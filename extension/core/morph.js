@@ -12,6 +12,10 @@
 //   was no old content), fades in over 200 ms (cubic-bezier .2,0,.2,1, blur 6 -> 0 px) while scaling up to 1.
 //   The timers run on frame time only; nothing waits for a spring to settle (they take > 1 s). After a pinch
 //   "growth starts" is the end of the 333 ms pinch, as in the mock (inDelay = 333 + 230).
+// - Content insets (privacy dots, mock --dx): how far the pill content's ends sit inside the shape's ends. They
+//   ride the same spring as the shape, so a trailing slot stays put while the pill widens for the dots.
+// - Bubble content: fades in 60 ms after the bubble starts to leave the pill (split phase B, mock bub.show), out
+//   over 230 ms when it merges back.
 // MorphModel is pure and tested in node; FrameTicker wraps one Clutter.Timeline that runs only while
 // something moves.
 
@@ -20,7 +24,7 @@ import Clutter from 'gi://Clutter';
 import {SpringVec} from '../lib/spring.js';
 import {
     IDLE, SPRING_COMPACT, SPRING_EXPAND, SPRING_COLLAPSE, SPRING_HOVER, PINCH_MS, BULGE_DONE_S, bulgeAt,
-    splitAt, mergeAt, SPLIT_SETTLE_S, BUBBLE, CONTENT_OUT_MS, CONTENT_IN_DELAY_MS, CONTENT_IN_FIRST_DELAY_MS,
+    splitAt, mergeAt, SPLIT_SETTLE_S, SPLIT_GROW_S, BUBBLE, CONTENT_OUT_MS, CONTENT_IN_DELAY_MS, CONTENT_IN_FIRST_DELAY_MS,
     CONTENT_IN_MS, CONTENT_IN_SCALE,
 } from '../lib/geometry.js';
 
@@ -55,6 +59,14 @@ export function cubicBezier(x1, y1, x2, y2) {
 }
 const EASE_OUT_OLD = cubicBezier(0.3, 0, 0.7, 1);
 const EASE_IN_NEW = cubicBezier(0.2, 0, 0.2, 1);
+
+// Opacity of the bubble's content at split time t (s) / merge time t (s), as the mock's Surface.show on the bubble.
+export function bubbleInOpacity(t) {
+    return EASE_IN_NEW((t * 1000 - SPLIT_GROW_S * 1000 - CONTENT_IN_FIRST_DELAY_MS) / CONTENT_IN_MS);
+}
+export function bubbleOutOpacity(t) {
+    return 1 - EASE_OUT_OLD(t * 1000 / CONTENT_OUT_MS);
+}
 
 export function toShape(size) {
     const lead = finite(size.lead) ? size.lead : (size.w - IDLE.w) / 2;
@@ -136,6 +148,7 @@ export class Crossfade {
 export class MorphModel {
     constructor(initial = {w: IDLE.w, h: IDLE.h, r: IDLE.r}) {
         this.main = new SpringVec({...SPRING_COMPACT, value: toShape(initial)});
+        this.inset = new SpringVec({...SPRING_COMPACT, value: {l: 0, t: 0}});
         this.fade = new Crossfade();
         this._pinch = null;          // {t, from, final, opts}
         this._bulgeT = null;         // seconds since a sideways grow started
@@ -152,18 +165,24 @@ export class MorphModel {
     /**
      * target: {w, h, r, lead?, trail?} (geometry.sizeFor output)
      * opts: {contentChanged: bool, hover: bool, firstContent: bool (nothing was showing: the new content comes
-     *        in after 60 ms, as in the mock), outFrom: opacity the leaving content starts from}
+     *        in after 60 ms, as in the mock), outFrom: opacity the leaving content starts from,
+     *        inset: {l, t} px the content's ends sit inside the shape's ends (privacy dots)}
      */
-    setMain(target, {contentChanged = false, hover = false, firstContent = false, outFrom = 1} = {}) {
+    setMain(target, {contentChanged = false, hover = false, firstContent = false, outFrom = 1, inset = null} = {}) {
         if (!target || !finite(target.w) || !finite(target.h) || !finite(target.r))
             return;
         const final = toShape(target);
         if (![final.lead, final.trail].every(finite))
             return;
+        const ins = {l: finite(inset?.l) ? inset.l : 0, t: finite(inset?.t) ? inset.t : 0};
+        if (contentChanged)
+            this.inset.snap(ins);       // new content starts at its own insets (it is invisible then)
         const cur = this.target;
         const moving = !sameShape(cur, final);
-        if (!moving && !contentChanged)
+        if (!moving && !contentChanged) {
+            this.inset.setTarget(ins);
             return;
+        }
         // as the mock: only a change INTO a card (expanded / drop) pinches; a collapse or pill -> pill change springs directly
         const pinch = contentChanged && !isIdleShape(cur) && !isIdleShape(final) && final.h > IDLE.h + 8;
         if (pinch) {
@@ -174,6 +193,7 @@ export class MorphModel {
             this._pinch = null;
             this._go(cur, final, {hover});
         }
+        this.inset.setTarget(ins);
         if (contentChanged)
             this.fade.start((pinch ? PINCH_MS : 0) + (firstContent ? CONTENT_IN_FIRST_DELAY_MS : CONTENT_IN_DELAY_MS), outFrom);
     }
@@ -196,6 +216,7 @@ export class MorphModel {
         this.lastSpring = name;
         this.main.setParams(spring);
         this.main.setTarget(final);
+        this.inset.setParams(spring);
     }
 
     setBubble(size) {
@@ -205,7 +226,7 @@ export class MorphModel {
             if (s.mode === 'hidden' || s.mode === 'out')
                 this._split = {mode: 'in', t: 0, fromDx: -this.bubbleSize.w};
         } else if (s.mode === 'in' || s.mode === 'shown') {
-            this._split = {mode: 'out', t: 0, fromDx: this.bubbleState.dx};
+            this._split = {mode: 'out', t: 0, fromDx: this.bubbleState.dx, outFrom: this.bubbleContentOpacity};
         }
     }
 
@@ -216,6 +237,7 @@ export class MorphModel {
             this._pinch = null;
         }
         this.main.snap();
+        this.inset.snap();
         this._bulgeT = null;
         this.fade.finish();
         if (this._split.mode === 'in')
@@ -245,6 +267,7 @@ export class MorphModel {
         } else {
             this.main.step(dtSeconds);
         }
+        this.inset.step(dtSeconds);
         if (this._bulgeT !== null) {
             this._bulgeT += dtSeconds;
             if (this._bulgeT >= BULGE_DONE_S)
@@ -289,6 +312,26 @@ export class MorphModel {
         return {...st, visible: s.mode !== 'hidden' && st.dx > -w, w, h, r};
     }
 
+    // The content insets right now: {l, t}, never negative.
+    // (one object, reused every frame: copy it to keep it)
+    get contentInset() {
+        const out = this._insetOut ??= {l: 0, t: 0};
+        out.l = Math.max(0, this.inset.get('l'));
+        out.t = Math.max(0, this.inset.get('t'));
+        return out;
+    }
+
+    // Opacity of the bubble's content from the split / merge timeline (1 while shown, 0 while hidden).
+    get bubbleContentOpacity() {
+        const s = this._split;
+        switch (s.mode) {
+        case 'in': return bubbleInOpacity(s.t);
+        case 'out': return (s.outFrom ?? 1) * bubbleOutOpacity(s.t);
+        case 'shown': return 1;
+        default: return 0;
+        }
+    }
+
     get bubbleMode() {
         return this._split.mode;
     }
@@ -299,7 +342,7 @@ export class MorphModel {
 
     get settled() {
         const m = this._split.mode;
-        return !this._pinch && this.main.done && this._bulgeT === null && this.fade.done && m !== 'in' && m !== 'out';
+        return !this._pinch && this.main.done && this.inset.done && this._bulgeT === null && this.fade.done && m !== 'in' && m !== 'out';
     }
 }
 

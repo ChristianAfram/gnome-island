@@ -143,6 +143,7 @@ export default class IslandExtension extends Extension {
                 remove: () => Main.wm.removeKeybinding('close-shortcut'),
             } : null,
             onHover: h => this._island.setHover(h),
+            onPressChange: p => this._island.setPressed(p),
             onClick: () => this._onClick(),
             onLongPress: () => this._actions.run('island.openApp'),
             onBubbleClick: () => this._onBubbleClick(),

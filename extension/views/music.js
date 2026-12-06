@@ -9,30 +9,46 @@
 import St from 'gi://St';
 import Gio from 'gi://Gio';
 
-import {BaseView, binBox, drawingArea, easeTo, fixedBox, label, leadSlot, place, roundButton, setGlyph, setText, textAt,
-    trailSlot, centred} from './common.js';
+import Clutter from 'gi://Clutter';
+
+import {BaseView, animationsEnabled, binBox, drawingArea, easeTo, fadeSwap, fixedBox, label, leadSlot, place, roundButton,
+    setGlyph, setText, textAt, trailSlot, centred} from './common.js';
 import {drawArtMask, drawBar} from './draw.js';
 import {BUBBLE_W, CARD_W, GLYPH, MUSIC_X, PRESS, WAVE, WINGS} from './metrics.js';
 import {clean, musicTimes, safeArtUri, waveColours, waveScale, WAVE_BARS} from './model.js';
 
 const H = 240;
+const ART_FADE_MS = 300;     // a new cover fades in over the old one (and over the placeholder while it loads)
+const WAVE_BLEND_MS = 300;   // play: the bars ease from rest into their loop; pause: they ease down to rest
+const WAVE_REST = 0.35;
+const easeOutCubic = u => 1 - (1 - u) ** 3;
 
-// Cover art: a placeholder (the mock's art gradient) under an async St.Icon of the cover, under a mask
-// that rounds the corners against the black island.
+// Cover art: a placeholder (the mock's art gradient) under two async St.Icons of the cover (a new cover fades
+// in on top of the old one), under a mask that rounds the corners against the black island.
 class Art {
-    constructor(size, radius, cls) {
+    constructor(size, radius, cls, visible = () => false) {
         this.actor = binBox(`island-art-box ${cls}`);
         this.actor.set_size(size, size);
+        this._visible = visible;
         this._ph = new St.Widget({style_class: 'island-art', x_expand: true, y_expand: true});
         this._ph.set_style(`border-radius: ${radius}px;`);
-        this._icon = new St.Icon({style_class: 'island-art-icon', icon_size: size, x_expand: true, y_expand: true});
-        this._icon.visible = false;
+        this._icons = [0, 1].map(() => {
+            const i = new St.Icon({style_class: 'island-art-icon', icon_size: size, x_expand: true, y_expand: true});
+            i.visible = false;
+            return i;
+        });
+        this._cur = null;
         this._mask = drawingArea('island-art-mask', size, size, (cr, w, h) => drawArtMask(cr, w, h, radius));
         this._mask.x_expand = true;
         this._mask.y_expand = true;
-        for (const a of [this._ph, this._icon, this._mask])
+        for (const a of [this._ph, ...this._icons, this._mask])
             this.actor.add_child(a);
         this.uri = undefined;
+    }
+
+    // Kept for tests and callers: the icon showing the cover now.
+    get _icon() {
+        return this._cur ?? this._icons[0];
     }
 
     set(url) {
@@ -40,13 +56,42 @@ class Art {
         if (uri === this.uri)
             return;
         this.uri = uri;
-        if (uri) {
-            this._icon.gicon = new Gio.FileIcon({file: Gio.File.new_for_uri(uri)});
-            this._icon.visible = true;
-        } else {
-            this._icon.gicon = null;
-            this._icon.visible = false;
+        const old = this._cur;
+        const animate = this._visible() && animationsEnabled() && typeof this.actor.ease === 'function';
+        const drop = icon => {
+            if (icon && icon !== this._cur) {
+                icon.visible = false;
+                icon.gicon = null;
+            }
+        };
+        // the old cover leaves only after the new one is in (and fades, in case the new file is still loading)
+        const fadeOld = icon => {
+            if (!icon || icon === this._cur)
+                return;
+            icon.ease({opacity: 0, duration: ART_FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onComplete: () => drop(icon)});
+        };
+        if (!uri) {
+            this._cur = null;
+            if (old && animate)
+                old.ease({opacity: 0, duration: ART_FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onComplete: () => drop(old)});
+            else
+                drop(old);
+            return;
         }
+        const icon = old === this._icons[0] ? this._icons[1] : this._icons[0];
+        icon.remove_all_transitions?.();
+        icon.gicon = new Gio.FileIcon({file: Gio.File.new_for_uri(uri)});
+        icon.visible = true;
+        this._cur = icon;
+        if (!animate) {
+            icon.opacity = 255;
+            drop(old);
+            return;
+        }
+        if (old)
+            this.actor.set_child_above_sibling?.(icon, old);
+        icon.opacity = 0;
+        icon.ease({opacity: 255, duration: ART_FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onComplete: () => fadeOld(old)});
     }
 }
 
@@ -66,6 +111,25 @@ class Wave {
             return bar;
         });
         this._tint = undefined;
+        this._playing = false;
+        this._from = null;      // bar scales when play / pause changed; null when not blending
+        this._t0 = null;
+    }
+
+    // Play: the bars ease from where they are into their loop. Pause: they ease down to rest (no freeze).
+    setPlaying(playing) {
+        if (playing === this._playing)
+            return;
+        this._playing = playing;
+        this._from = animationsEnabled() ? this.bars.map(b => b.scale_y ?? WAVE_REST) : null;
+        this._t0 = null;
+        if (!this._from && !playing)
+            this.bars.forEach(b => b.set_scale(1, WAVE_REST));
+    }
+
+    // Still easing down to rest after a pause (the frame clock must keep running).
+    get settling() {
+        return !this._playing && !!this._from;
     }
 
     setTint(tint) {
@@ -80,7 +144,22 @@ class Wave {
     }
 
     frame(ms) {
-        this.bars.forEach((b, i) => b.set_scale(1, waveScale(i, ms)));
+        let k = 1;
+        if (this._from) {
+            if (this._t0 === null)
+                this._t0 = ms;
+            const u = Math.min(1, (ms - this._t0) / WAVE_BLEND_MS);
+            k = easeOutCubic(u);
+            if (u >= 1)
+                k = 1;
+        }
+        const from = this._from;
+        for (let i = 0; i < this.bars.length; i++) {
+            const target = this._playing ? waveScale(i, ms) : WAVE_REST;
+            this.bars[i].set_scale(1, from ? from[i] + (target - from[i]) * k : target);
+        }
+        if (from && k >= 1)
+            this._from = null;
     }
 }
 
@@ -88,19 +167,25 @@ export class MusicView extends BaseView {
     constructor(kind, ctx) {
         super(kind, ctx, 'island-music');
         this._wave = null;
+        const shown = () => this._visible > 0;
         if (this.mode === 'bubble') {
-            this._art = new Art(GLYPH.bubbleArt, GLYPH.artRadius, 'island-art-small');
+            this._art = new Art(GLYPH.bubbleArt, GLYPH.artRadius, 'island-art-small', shown);
             centred(this._root, this._art.actor);
         } else if (this.mode === 'expanded' || this.mode === 'drop') {
             this._buildExpanded();
         } else {
-            this._art = new Art(GLYPH.art, GLYPH.artRadius, 'island-art-small');
+            this._art = new Art(GLYPH.art, GLYPH.artRadius, 'island-art-small', shown);
             leadSlot(this._root).add_child(this._art.actor);
             this._wave = new Wave();
             trailSlot(this._root).add_child(this._wave.actor);
         }
-        if (this._wave)
-            this._animate(ms => this._wave.frame(ms));
+        if (this._wave) {
+            this._animate(ms => {
+                this._wave.frame(ms);
+                if (!this._wantsAnimation())
+                    this._syncAnimation();
+            });
+        }
         this._art.set(null);
         this._wave?.setTint(null);
     }
@@ -109,7 +194,7 @@ export class MusicView extends BaseView {
         const M = MUSIC_X;
         const innerW = CARD_W - 2 * M.padX;
         // Top row (72): art, meta, waveform.
-        this._art = new Art(M.art, M.artRadius, 'island-art-big');
+        this._art = new Art(M.art, M.artRadius, 'island-art-big', () => this._visible > 0);
         place(this._art.actor, M.padX, M.padTop, M.art, M.art);
         this._root.add_child(this._art.actor);
         this._onClick(this._art.actor, () => this.run('media.raise'));
@@ -199,21 +284,36 @@ export class MusicView extends BaseView {
     }
 
     _wantsAnimation() {
-        return !!this._wave && this.playing;
+        return !!this._wave && (this.playing || this._wave.settling);
     }
 
     update(data) {
         super.update(data);
         const d = data ?? {};
+        const visible = this._visible > 0;
         this._art.set(d.artUrl);
         this._wave?.setTint(d.tint ?? null);
+        this._wave?.setPlaying(this.playing);
         if (this._title) {
-            setText(this._title, clean(d.title, 120) || clean(d.player, 60) || 'Not playing');
-            setText(this._artist, clean(d.artist, 120));
+            // A new track: title and artist fade out and the new ones in (the cover crossfades on its own).
+            const title = clean(d.title, 120) || clean(d.player, 60) || 'Not playing';
+            const artist = clean(d.artist, 120);
+            const sig = `${title}\n${artist}`;
+            const apply = () => {
+                setText(this._title, title);
+                setText(this._artist, artist);
+            };
+            if (this._trackSig !== undefined && sig !== this._trackSig)
+                fadeSwap([this._title, this._artist], apply, {visible, alive: () => this.alive});
+            else
+                apply();
+            this._trackSig = sig;
             setGlyph(this._play._icon, this.playing ? 'pause' : 'play');
             for (const [b, can] of [[this._prev, d.canPrev], [this._next, d.canNext]]) {
                 b.reactive = can !== false;
-                b.opacity = can === false ? 89 : 255;
+                const op = can === false ? 89 : 255;
+                if (b.opacity !== op)
+                    easeTo(b, {opacity: op}, visible ? 200 : 0);
             }
             this.tick(Date.now());
         }

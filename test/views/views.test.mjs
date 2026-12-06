@@ -196,7 +196,10 @@ test('music: compact waveform runs only while visible and playing; expanded cont
     assert.equal(tl.is_playing(), false);
     v.setVisibleProgress(1);
     v.update({...SAMPLES.music[0], status: 'Paused'});
+    assert.equal(tl.is_playing(), true, 'pause: the bars ease down to rest first (no freeze-cut)');
+    runFrames(400);
     assert.equal(tl.is_playing(), false);
+    assert.ok(bars.every(b => Math.abs(b.scale_y - 0.35) < 1e-9), 'bars at rest');
     v.update(SAMPLES.music[2]);                     // unsafe art url and bad tint
     assert.equal(art.visible, false);
     assert.ok(bars[0].style.includes('#ff9cc0'));

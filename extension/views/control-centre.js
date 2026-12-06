@@ -14,7 +14,8 @@ import Clutter from 'gi://Clutter';
 import Shell from 'gi://Shell';
 import GLib from 'gi://GLib';
 
-import {BaseView, binBox, drawingArea, fixedBox, glyph, label, place, roundButton, setGlyph, setText, textAt} from './common.js';
+import {BaseView, animationsEnabled, binBox, drawingArea, easeTo, fadeSwap, fixedBox, glyph, label, place, roundButton, setGlyph,
+    setText, textAt} from './common.js';
 import {monthGrid} from './calendar-model.js';
 import {drawSlider} from './draw.js';
 import {CC, PRESS, ccAreas} from './metrics.js';
@@ -24,6 +25,8 @@ import {LONG_PRESS_MS} from '../lib/geometry.js';
 const SEND_MS = 50;      // at most one slider action per 50 ms while dragging
 const HOLD_MS = 400;     // incoming state does not move a slider for this long after a local change
 const MAX_WS_DOTS = 7;
+const SLIDER_MS = 120;   // mock .vs .fill: transition height .12s linear (a change from outside slides)
+const TOGGLE_MS = 250;   // mock .cbtn: transition background .25s (the colour itself is a CSS transition)
 
 // Locale's first day of the week (0 = Sunday), as the stock calendar gets it.
 function localeWeekStart() {
@@ -59,6 +62,8 @@ export class ControlCentreView extends BaseView {
         this._cc = null;
         this._areas = ccAreas();
         this._values = {bri: 0, vol: 0};
+        this._drawn = {bri: 0, vol: 0};       // what the fill shows now (slides to _values)
+        this._slide = {bri: null, vol: null}; // {from, t0} while sliding
         this._hold = {bri: 0, vol: 0};
         this._lastSend = {bri: 0, vol: 0};
         this._calKey = null;
@@ -69,6 +74,43 @@ export class ControlCentreView extends BaseView {
         this._buildCalendar();
         this._buildPower();
         this._buildWorkspaces();
+        this._animate(ms => this._frame(ms));
+    }
+
+    _wantsAnimation() {
+        return !!(this._slide.bri || this._slide.vol);
+    }
+
+    _frame(ms) {
+        for (const key of Object.keys(this._slide)) {
+            const sl = this._slide[key];
+            if (!sl)
+                continue;
+            if (sl.t0 === null)
+                sl.t0 = ms;
+            const u = Math.min(1, (ms - sl.t0) / SLIDER_MS);
+            this._drawn[key] = sl.from + (this._values[key] - sl.from) * u;
+            if (u >= 1)
+                this._slide[key] = null;
+            this._sliders[key].draw.queue_repaint();
+        }
+        if (!this._wantsAnimation())
+            this._syncAnimation();
+    }
+
+    setVisibleProgress(p) {
+        super.setVisibleProgress(p);
+        if (this._visible === 0 && this._wantsAnimation()) {
+            for (const key of Object.keys(this._slide))
+                this._jump(key);
+            this._syncAnimation();
+        }
+    }
+
+    _jump(key) {
+        this._slide[key] = null;
+        this._drawn[key] = this._values[key];
+        this._sliders[key]?.draw.queue_repaint();
     }
 
     preferredSize() {
@@ -147,7 +189,9 @@ export class ControlCentreView extends BaseView {
         else
             b.remove_style_class_name('island-on');
         b.reactive = available;
-        b.opacity = available ? 255 : 102;
+        const op = available ? 255 : 102;
+        if (b.opacity !== op)
+            easeTo(b, {opacity: op}, this._visible > 0 ? TOGGLE_MS : 0);
     }
 
     // ---------------------------------------------------------------- sliders
@@ -159,7 +203,7 @@ export class ControlCentreView extends BaseView {
             const tile = fixedBox('island-cc-slider');
             place(tile, area.x, area.y, area.w, area.h);
             const draw = drawingArea('island-cc-slider-fill', area.w, area.h,
-                (cr, w, h) => drawSlider(cr, w, h, this._values[key], CC.tileRadius));
+                (cr, w, h) => drawSlider(cr, w, h, this._drawn[key], CC.tileRadius));
             place(draw, 0, 0, area.w, area.h);
             tile.add_child(draw);
             const icon = glyph(glyphName, CC.slider.icon);
@@ -238,6 +282,7 @@ export class ControlCentreView extends BaseView {
 
     _setLocal(s, v, final) {
         this._values[s.key] = v;
+        this._jump(s.key);     // the hand moves the fill directly
         const now = Date.now();
         this._hold[s.key] = now + HOLD_MS;
         this._paintSlider(s);
@@ -253,7 +298,17 @@ export class ControlCentreView extends BaseView {
         if (s.key === 'vol' && (this._cc?.muted || v <= 0))
             name = 'speaker-muted';
         const lit = v * (s.h || CC.rows[0]) > CC.slider.litAt;
-        setGlyph(s.icon, lit ? `${name}-dark` : name);
+        const want = lit ? `${name}-dark` : name;
+        // The glyph changing colour (white / dark under the fill, mock color .2s): out and back in, no cut.
+        if (want !== s.want) {
+            const first = s.want === undefined;
+            s.want = want;
+            const apply = () => setGlyph(s.icon, s.want);
+            if (first)
+                apply();
+            else
+                fadeSwap([s.icon], apply, {visible: this._visible > 0, alive: () => this.alive});
+        }
         s.draw.queue_repaint();
     }
 
@@ -388,7 +443,16 @@ export class ControlCentreView extends BaseView {
         });
         const rowW = (count - 1) * (dot + gap) + cur;
         place(this._wsRow, (this._areas.ws.w - rowW) / 2, this._wsRowTop, rowW, rowH);
-        setText(this._wsLabel, `Workspace ${active + 1}`);
+        const wsText = `Workspace ${active + 1}`;
+        if (wsText !== this._wsWant) {
+            const first = this._wsWant === undefined;
+            this._wsWant = wsText;
+            const apply = () => setText(this._wsLabel, this._wsWant);
+            if (first)
+                apply();
+            else
+                fadeSwap([this._wsLabel], apply, {visible: this._visible > 0, alive: () => this.alive});
+        }
     }
 
     // ---------------------------------------------------------------- data
@@ -415,8 +479,19 @@ export class ControlCentreView extends BaseView {
         const now = Date.now();
         for (const [key, v] of [['bri', cc?.brightness], ['vol', cc?.volume]]) {
             const s = this._sliders[key];
-            if (!s.dragging && now >= this._hold[key] && typeof v === 'number' && Number.isFinite(v))
-                this._values[key] = clamp(v, 0, 1);
+            if (!s.dragging && now >= this._hold[key] && typeof v === 'number' && Number.isFinite(v)) {
+                const nv = clamp(v, 0, 1);
+                if (nv !== this._values[key]) {
+                    this._values[key] = nv;
+                    // a change from outside (keys, another app) slides the fill like the mock's .12s transition
+                    if (this._visible > 0 && animationsEnabled() && this._clock) {
+                        this._slide[key] = {from: this._drawn[key], t0: null};
+                        this._syncAnimation();
+                    } else {
+                        this._jump(key);
+                    }
+                }
+            }
             this._paintSlider(s);
         }
         this._sliders.vol.tile.reactive = typeof cc?.volume === 'number';

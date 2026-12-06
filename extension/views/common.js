@@ -137,12 +137,58 @@ export function pressFeedback(b, scale) {
     return b;
 }
 
+/** org.gnome.desktop.interface enable-animations (St.Settings mirrors it); off: every change is instant. */
+export function animationsEnabled() {
+    try {
+        return St.Settings?.get?.()?.enable_animations !== false;
+    } catch {
+        return true;
+    }
+}
+
 /** Slide an actor property (a margin, x, width) like the mock's .42s margin transition; set at once without ease. */
 export function easeTo(actor, props, ms = 420) {
-    if (typeof actor?.ease === 'function' && ms > 0)
+    if (!actor)
+        return;
+    if (typeof actor.ease === 'function' && ms > 0) {
         actor.ease({...props, duration: ms, mode: Clutter.AnimationMode.EASE_OUT_QUINT});
-    else
+    } else {
         Object.assign(actor, props);
+    }
+}
+
+/**
+ * Swap what a group of actors shows without a cut: they fade out (120 ms), apply() runs, they fade back in
+ * (200 ms, ease-out-cubic). Used when the same view gets new content (next track, next notification). Calls
+ * while one runs only replace the pending apply. Instant when hidden, without ease or with animations off.
+ */
+export const SWAP_OUT_MS = 120;
+export const SWAP_IN_MS = 200;
+export function fadeSwap(actors, apply, {visible = true, alive = () => true} = {}) {
+    const list = actors.filter(Boolean);
+    const lead = list[0];
+    if (!lead || !visible || !animationsEnabled() || typeof lead.ease !== 'function') {
+        if (lead?._swap)
+            lead._swap.apply = null;
+        apply();
+        return;
+    }
+    const st = lead._swap ??= {apply: null, running: false};
+    st.apply = apply;
+    if (st.running)
+        return;
+    st.running = true;
+    list.forEach((a, i) => a.ease({opacity: 0, duration: SWAP_OUT_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        onComplete: i ? undefined : () => {
+            st.running = false;
+            const f = st.apply;
+            st.apply = null;
+            if (!alive())
+                return;
+            f?.();
+            for (const b of list)
+                b.ease({opacity: 255, duration: SWAP_IN_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        }}));
 }
 
 /** Cairo colour from [r, g, b, a]. */
@@ -335,9 +381,15 @@ export class BaseView {
      */
     setPrivacyInset(_px) {}
 
+    /** False from the moment destroy() starts (transitions stopped by the destroy run their onComplete then). */
+    get alive() {
+        return !!this._root && !this._dying;
+    }
+
     destroy() {
         if (!this._root)
             return;
+        this._dying = true;
         this._clock?.destroy();
         this._clock = null;
         for (const [obj, id] of this._signals) {

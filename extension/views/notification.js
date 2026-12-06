@@ -4,7 +4,7 @@
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 
-import {BaseView, binBox, easeTo, glyph, label, margins, multiLabel, place, setGlyph, setText, LINE} from './common.js';
+import {BaseView, binBox, easeTo, fadeSwap, glyph, label, margins, multiLabel, place, setGlyph, setText, LINE} from './common.js';
 import {CARD_H, CARD_W, NOTE} from './metrics.js';
 import {clean, usageAlertText} from './model.js';
 
@@ -13,7 +13,11 @@ import {clean, usageAlertText} from './model.js';
  * fill({tile, gicon, app, appClass, when, title, body})
  */
 export class Card {
-    constructor(parent, h = CARD_H.notification) {
+    // visible(): whether the card shows now; a new item then fades in over the old one instead of a cut.
+    constructor(parent, h = CARD_H.notification, visible = () => false, alive = () => true) {
+        this._shown = visible;
+        this._alive = alive;
+        this._sig = undefined;
         const top = Math.round((h - NOTE.icon) / 2);
         this.tile = binBox('island-appicon');
         place(this.tile, NOTE.padX, top, NOTE.icon, NOTE.icon);
@@ -83,7 +87,18 @@ export class Card {
         }
     }
 
-    fill({tile = 'msg', gicon = null, app = '', appClass = null, when = 'now', title = '', body = ''}) {
+    fill(item) {
+        const {tile = 'msg', gicon = null, app = '', appClass = null, title = '', body = ''} = item;
+        const sig = [tile, gicon?.to_string?.() ?? '', app, appClass ?? '', title, body].join('\n');
+        const next = this._sig !== undefined && sig !== this._sig;
+        this._sig = sig;
+        if (next)
+            fadeSwap([this.tile, this.column], () => this._fill(item), {visible: this._shown(), alive: this._alive});
+        else
+            this._fill(item);
+    }
+
+    _fill({tile = 'msg', gicon = null, app = '', appClass = null, when = 'now', title = '', body = ''}) {
         this._setTile(tile === 'app' && !gicon ? 'msg' : tile, gicon);
         for (const c of ['island-orange', 'island-red'])
             this.app.remove_style_class_name(c);
@@ -101,7 +116,7 @@ export class Card {
 export class DropCardView extends BaseView {
     constructor(kind, ctx) {
         super(kind, ctx, 'island-card', {fixed: true});
-        this._card = new Card(this._root, CARD_H[kind] ?? CARD_H.notification);
+        this._card = new Card(this._root, CARD_H[kind] ?? CARD_H.notification, () => this._visible > 0, () => this.alive);
     }
 
     preferredSize(mode) {

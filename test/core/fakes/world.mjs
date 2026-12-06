@@ -16,7 +16,61 @@ export const world = {
 	barriers: new Set(),        // live Meta.Barrier fakes
 	pointer: {x: 0, y: 500},
 	resetters: [],
+	// Off: ease() sets the end values at once (most tests). On: ease() runs on the frame clock (frame()), like
+	// Clutter transitions, so motion tests see every in-between value.
+	animateEases: false,
+	transitions: new Set(),     // {actor, prop, from, to, ms, t, mode, group}
+	enableAnimations: true,     // St.Settings enable-animations
 };
+
+// Clutter.AnimationMode curves the fakes know (see gi-Clutter.mjs); unknown modes ease out cubic.
+const CURVES = {
+	1: u => u,                                  // LINEAR
+	2: u => u * u,                              // EASE_IN_QUAD
+	3: u => 1 - (1 - u) ** 2,                   // EASE_OUT_QUAD
+	6: u => 1 - (1 - u) ** 3,                   // EASE_OUT_CUBIC
+	12: u => 1 - (1 - u) ** 5,                  // EASE_OUT_QUINT
+};
+
+function endGroup(group, finished) {
+	if (group.done) {
+		return;
+	}
+	group.done = true;
+	group.onComplete?.(finished);
+}
+
+function dropTransitions(actor, prop = null) {
+	for (const tr of [...world.transitions]) {
+		if (tr.actor === actor && (prop === null || tr.prop === prop)) {
+			world.transitions.delete(tr);
+			tr.group.left--;
+			if (tr.group.left <= 0) {
+				endGroup(tr.group, false);
+			}
+		}
+	}
+}
+
+// Advance every running ease by dt ms (called by frame()).
+export function stepTransitions(dtMs) {
+	for (const tr of [...world.transitions]) {
+		if (!world.transitions.has(tr)) {
+			continue;
+		}
+		tr.t = Math.min(tr.ms, tr.t + dtMs);
+		const u = tr.ms > 0 ? tr.t / tr.ms : 1;
+		tr.actor[tr.prop] = tr.from + (tr.to - tr.from) * (CURVES[tr.mode] ?? CURVES[6])(u);
+		if (u >= 1) {
+			world.transitions.delete(tr);
+			tr.actor[tr.prop] = tr.to;
+			tr.group.left--;
+			if (tr.group.left <= 0) {
+				endGroup(tr.group, true);
+			}
+		}
+	}
+}
 
 export class Emitter {
 	constructor() {
@@ -88,6 +142,10 @@ export class FakeActor extends Emitter {
 		this.width = 0;
 		this.height = 0;
 		this.translation_y = 0;
+		this.translation_x = 0;
+		this.scale_x = 1;
+		this.scale_y = 1;
+		this.margin_top = this.margin_right = this.margin_bottom = this.margin_left = 0;
 		this.reactive = false;
 		this.track_hover = false;
 		this.hover = false;
@@ -144,6 +202,17 @@ export class FakeActor extends Emitter {
 	}
 
 	set_child_below_sibling() {}
+	set_child_above_sibling(c, sib) {
+		const i = this.children.indexOf(c);
+		if (i === -1) {
+			return;
+		}
+		this.children.splice(i, 1);
+		const j = sib ? this.children.indexOf(sib) + 1 : this.children.length;
+		this.children.splice(j, 0, c);
+	}
+	get_first_child() { return this.children[0] ?? null; }
+	get_children() { return [...this.children]; }
 
 	destroy() {
 		if (this.destroyed) {
@@ -152,6 +221,7 @@ export class FakeActor extends Emitter {
 		for (const c of [...this.children]) {
 			c.destroy();
 		}
+		dropTransitions(this);
 		this.emit('destroy');
 		this.destroyed = true;
 		if (this.parent) {
@@ -180,6 +250,9 @@ export class FakeActor extends Emitter {
 	hide() { this.visible = false; }
 	set_position(x, y) { this.x = x; this.y = y; }
 	set_size(w, h) { this.width = w; this.height = h; }
+	set_width(w) { this.width = w; }
+	set_height(h) { this.height = h; }
+	transform_stage_point(x, y) { return [true, x - this.x, y - this.y]; }
 	get_transformed_position() {
 		let x = this.x, y = this.y + this.translation_y;
 		for (let p = this.parent; p; p = p.parent) {
@@ -191,11 +264,40 @@ export class FakeActor extends Emitter {
 	get_transformed_size() { return [this.width, this.height]; }
 	ease(props) {
 		this.transitions++;
-		const {duration: _d, mode: _m, onComplete, ...vals} = props;
-		Object.assign(this, vals);
-		onComplete?.();
+		const {duration = 0, mode, onComplete, onStopped: _s, delay: _dl, ...vals} = props;
+		const ms = world.enableAnimations ? duration : 0;
+		if (!world.animateEases || !(ms > 0)) {
+			for (const k of Object.keys(vals)) {
+				dropTransitions(this, k);
+			}
+			Object.assign(this, vals);
+			onComplete?.(true);
+			return;
+		}
+		const group = {left: 0, onComplete, done: false};
+		for (const [prop, to] of Object.entries(vals)) {
+			dropTransitions(this, prop);
+			if (typeof to !== 'number') {
+				this[prop] = to;
+				continue;
+			}
+			group.left++;
+			world.transitions.add({actor: this, prop, from: Number(this[prop] ?? 0), to, ms, t: 0, mode, group});
+		}
+		if (!group.left) {
+			endGroup(group, true);
+		}
 	}
-	remove_all_transitions() {}
+	remove_all_transitions() {
+		if (world.animateEases) {
+			dropTransitions(this);
+		}
+	}
+	remove_transition(prop) {
+		if (world.animateEases) {
+			dropTransitions(this, prop);
+		}
+	}
 	queue_repaint() { this.repaints++; }
 	add_style_class_name(n) { this.classes.add(n); }
 	remove_style_class_name(n) { this.classes.delete(n); }
@@ -235,7 +337,8 @@ export const fakeGlobal = {
 	display: new FakeDisplay(),
 	workspace_manager: new FakeWorkspaceManager(),
 	get_pointer: () => [world.pointer.x, world.pointer.y, 0],
-	compositor: {get_laters: () => ({add: () => 1, remove: () => {}})},
+	compositor: {get_laters: () => ({add: () => 1, remove: () => {}}), unredirectDisabled: 0,
+		disable_unredirect() { this.unredirectDisabled++; }, enable_unredirect() { this.unredirectDisabled--; }},
 	get_current_time: () => Math.round(world.now),
 };
 
@@ -291,6 +394,7 @@ export function advance(ms, {frameMs = 0} = {}) {
 
 // One frame on every playing timeline.
 export function frame(dtMs = 1000 / 60) {
+	stepTransitions(dtMs);
 	for (const tl of [...world.timelines]) {
 		if (tl._playing) {
 			tl._delta = dtMs;
@@ -325,12 +429,16 @@ export function defaultSettings() {
 
 export function reset() {
 	world.now = 1000000;
+	fakeGlobal.compositor.unredirectDisabled = 0;
 	world.timers = new Map();
 	world.nextTimerId = 1;
 	world.connections = new Set();
 	world.actors = new Set();
 	world.timelines = new Set();
 	world.barriers = new Set();
+	world.animateEases = false;
+	world.transitions = new Set();
+	world.enableAnimations = true;
 	world.pointer = {x: 0, y: 500};
 	fakeGlobal.display.windows = [];
 	fakeGlobal.display.focus_window = null;

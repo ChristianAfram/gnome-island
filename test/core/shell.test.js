@@ -839,7 +839,7 @@ test('island fade: compact to expanded: new content > 0.9 at 450 ms after growth
 	reg.dispose();
 });
 
-test('island fade: blur and scale follow the mock (out 0 -> 10 px, in 6 px -> 0, new content grows to 1)', () => {
+test('island fade: blur and scale follow the mock (out 0 -> 10 px, in 6 px -> 0; pill content follows the ends, cards scale with the width)', () => {
 	const {reg, island, s, view, at} = fadeRig();
 	const idle = view('idle', 'compact');
 	s.setActivity('music', {title: 'x'}, 0);
@@ -850,9 +850,33 @@ test('island fade: blur and scale follow the mock (out 0 -> 10 px, in 6 px -> 0,
 	at(230 + 100 - 115, music);
 	const fx = music.actor.get_effect('island-blur');
 	assert.ok(fx && fx.radius > 0 && fx.radius <= 6, 'new content comes in out of a 6 px blur');
-	assert.ok(music.actor.scale_x > 0.8 && music.actor.scale_x < 1, 'and scales up');
+	assert.equal(music.actor.scale_x ?? 1, 1, 'pill content is not scaled (mock .slot.pill)');
+	assert.deepEqual([music.actor.x, music.actor.width], [0, island.pill.width], 'it spans the shape as it grows');
 	settle();
 	assert.equal(music.actor.get_effect('island-blur'), null);
-	assert.equal(music.actor.scale_x, 1);
+	// a card scales with the shape's width (mock draw(): w / card.w) and rests at 1
+	s.setExpanded(true, 0);
+	island.render(s.layout());
+	const card = view('music', 'expanded');
+	at(333 + 300, card);
+	const k = card.actor.scale_x;
+	assert.ok(Math.abs(k - island.morph.shape.w / 557) < 0.01 && k < 1, `card scale follows the width (${k})`);
+	settle();
+	assert.equal(card.actor.scale_x, 1);
 	reg.dispose();
+});
+
+test('island: holds one disable_unredirect while shown (drawn over maximized windows), releases it in true fullscreen and on destroy', () => {
+	const {reg, island} = makeIsland();
+	const c = fakeGlobal.compositor;
+	assert.equal(c.unredirectDisabled, 1, 'held while shown');
+	island.setFullscreenHidden(true, true);
+	assert.equal(c.unredirectDisabled, 0, 'released in true fullscreen so games keep direct scanout');
+	island.setFullscreenHidden(true, true);
+	assert.equal(c.unredirectDisabled, 0, 'no double release');
+	island.setFullscreenHidden(false, true);
+	assert.equal(c.unredirectDisabled, 1, 'held again when revealed');
+	reg.dispose?.() ?? island.destroy();
+	island.destroy();
+	assert.equal(c.unredirectDisabled, 0, 'balanced after destroy');
 });

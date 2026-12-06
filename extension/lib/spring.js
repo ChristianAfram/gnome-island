@@ -121,6 +121,11 @@ export class SpringVec {
         return this.value;
     }
 
+    // One component's value, without building an object (hot path).
+    get(key) {
+        return this._springs[key]?.value ?? 0;
+    }
+
     get value() {
         const out = {};
         this._each((k, s) => (out[k] = s.value));
