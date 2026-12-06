@@ -1,8 +1,12 @@
 // Control source: state and actions for the control-centre view. Emits 'cc':
-//   {wifi:{available,on,ssid}, bt:{available,on}, dnd, volume, muted, brightness|null, workspaces:{count,active}}
+//   {wifi:{available,on,ssid}, bt:{available,on}, airplane:{available,on}, dnd, volume, muted, brightness|null,
+//    workspaces:{count,active}}
+// Airplane mode comes from the shell's own rfkill manager (ui/status/rfkill.js getRfkillManager(): GObject properties
+// airplane-mode (rw), show-airplane-mode; notify:: signals), imported lazily so a shell without it only hides the tile
+// (airplane.available false -> the view keeps the "more" button in that slot).
 // Everything is read from the shell's own objects and watched live; nothing is polled except the one-time wait for the stock
 // Bluetooth toggle (it is built async by the stock quick settings, docs/shell-internals.md section 2).
-// Actions: cc.wifiToggle|btToggle|dndToggle|muteToggle|setVolume|setBrightness|lock|suspend|powerOff|logout|settings|moreSettings|workspace
+// Actions: cc.wifiToggle|btToggle|airplaneToggle|dndToggle|muteToggle|setVolume|setBrightness|lock|suspend|powerOff|logout|settings|moreSettings|workspace
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import NM from 'gi://NM';
@@ -19,6 +23,7 @@ const BT_RETRY_MS = 2000;
 const BT_RETRIES = 15;
 const NOTIFY_SCHEMA = 'org.gnome.desktop.notifications';
 const SETTINGS_APP = 'org.gnome.Settings.desktop';
+const RFKILL_MODULE = 'resource:///org/gnome/shell/ui/status/rfkill.js';
 
 let _instance = null;
 
@@ -49,6 +54,7 @@ export class ControlSource {
 		this._bt = null;
 		this._btIds = [];
 		this._btTries = 0;
+		this._rfkill = null;
 		this._qsMenu = null;
 		this._qsOpenedByUs = false;
 	}
@@ -73,6 +79,7 @@ export class ControlSource {
 		step('workspaces', () => this._initWorkspaces());
 		step('bluetooth', () => this._findBluetooth());
 		step('wifi', () => this._initWifi());
+		step('airplane', () => this._initAirplane());
 		this._dirty();
 	}
 
@@ -104,6 +111,7 @@ export class ControlSource {
 		this._wifiDevices.clear();
 		this._bt = null;
 		this._btIds = [];
+		this._rfkill = null;
 	}
 
 	// ---- state out
@@ -144,6 +152,7 @@ export class ControlSource {
 		return {
 			wifi: this._wifiState(),
 			bt: {available: !!this._bt && this._bt.visible !== false, on: !!this._bt?.checked},
+			airplane: this._airplaneState(),
 			dnd: this._dndSettings ? !this._dndSettings.get_boolean('show-banners') : false,
 			volume,
 			muted,
@@ -318,6 +327,38 @@ export class ControlSource {
 		return {available: devs.length > 0 && this._nm.nm_running !== false, on: !!this._nm.wireless_enabled, ssid};
 	}
 
+	// ---- airplane mode (the shell's rfkill manager, shared with the stock toggle; never constructed by us twice)
+
+	_initAirplane() {
+		const tracker = this._tracker;
+		import(RFKILL_MODULE).then(mod => {
+			if (!this._alive || this._tracker !== tracker) {
+				return;
+			}
+			const mgr = typeof mod?.getRfkillManager === 'function' ? mod.getRfkillManager() : null;
+			if (!mgr) {
+				return;
+			}
+			this._rfkill = mgr;
+			const cb = this._guard(() => this._dirty());
+			this._tracker.connect(mgr, 'notify::airplane-mode', cb);
+			this._tracker.connect(mgr, 'notify::show-airplane-mode', cb);
+			this._dirty();
+		}).catch(error => {
+			if (this._alive) {
+				logError('control rfkill', error);
+			}
+		});
+	}
+
+	_airplaneState() {
+		const m = this._rfkill;
+		if (!m) {
+			return {available: false, on: false};
+		}
+		return {available: !!m.showAirplaneMode, on: !!m.airplaneMode};
+	}
+
 	// ---- Bluetooth (the stock toggle, if the stock quick settings have built it)
 
 	_findBluetooth() {
@@ -364,6 +405,13 @@ export class ControlSource {
 		const item = this._bt ?? Main.panel?.statusArea?.quickSettings?._bluetooth?.quickSettingsItems?.[0];
 		if (item && item.visible !== false) {
 			item.emit('clicked', 0);
+		}
+	}
+
+	airplaneToggle() {
+		const m = this._rfkill;
+		if (m && m.showAirplaneMode) {
+			m.airplaneMode = !m.airplaneMode;
 		}
 	}
 
@@ -506,6 +554,7 @@ const first = a => (a && typeof a === 'object' ? (a.value ?? a.index ?? a.i) : a
 export const actions = {
 	'cc.wifiToggle': () => run('wifiToggle'),
 	'cc.btToggle': () => run('btToggle'),
+	'cc.airplaneToggle': () => run('airplaneToggle'),
 	'cc.dndToggle': () => run('dndToggle'),
 	'cc.muteToggle': () => run('muteToggle'),
 	'cc.setVolume': a => run('setVolume', first(a)),

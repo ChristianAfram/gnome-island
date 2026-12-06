@@ -492,3 +492,30 @@ test('geometry: a pill whose height limits the radius is an exact stadium', () =
 	assert.equal(G.CORNER_SMOOTHING, 0);
 	assert.ok(ex.every(a => Math.abs(a[5] - a[4] - Math.PI / 2) < 1e-9 && a[3] === 67));
 });
+
+test('geometry: privacy dots numbers match the mock (widths, widening, places, 420 ms ease)', async () => {
+	const g = await import('../../extension/lib/geometry.js');
+	assert.deepEqual([0, 1, 2, 3].map(g.dotsWidth), [0, 9, 23, 37]);
+	assert.deepEqual([0, 1, 3].map(g.dotsHeaderInset), [0, 21, 49]);
+	const idle = g.withPrivacy(g.sizeFor('idle', 'idle'), 'idle', 'idle', 3);
+	assert.deepEqual([idle.w, idle.lead, idle.trail], [190 + 106, 53, 53]);
+	const music = g.withPrivacy(g.sizeFor('compact', 'music', {lead: 82, trail: 82}), 'compact', 'music', 1);
+	assert.deepEqual([music.w, music.lead, music.trail], [190 + 82 + 107, 82, 107]);
+	const card = g.sizeFor('expanded', 'music');
+	assert.equal(g.withPrivacy(card, 'expanded', 'music', 3), card, 'cards do not widen');
+	assert.deepEqual(g.dotsPlace('compact', 'music', 56), {right: 20, cy: 28});
+	assert.deepEqual(g.dotsPlace('idle', 'idle', 59.36), {right: 20, cy: 29.68});
+	assert.deepEqual(g.dotsPlace('compact', 'music', 80), {right: 20, cy: 34}, '--vo clamped to 6');
+	assert.deepEqual(g.dotsPlace('expanded', 'control-centre'), {right: 42, cy: 65.5});
+	assert.deepEqual(g.dotsPlace('expanded', 'music'), {right: 30, cy: 68});
+	assert.deepEqual(g.dotsPlace('expanded', 'timer'), {right: 30, cy: 43});
+	assert.deepEqual(g.dotsPlace('drop', 'notification'), {right: 30, cy: 39.5});
+	assert.deepEqual(g.dotsPlace('drop', 'claude-needs'), {right: 30, cy: 50.5});
+	assert.deepEqual(g.dotsPlace('drop', 'usage-alert'), {right: 30, cy: 39.5});
+	const e = g.dotsEase;
+	assert.equal(e(0), 0);
+	assert.equal(e(1), 1);
+	assert.ok(e(0.5) > 0.9 && e(0.5) < 1, `cubic-bezier(.23,1,.32,1) is front-loaded (${e(0.5)})`);
+	const linear = g.cubicBezier(0, 0, 1, 1);
+	assert.ok(Math.abs(linear(0.3) - 0.3) < 1e-4);
+});

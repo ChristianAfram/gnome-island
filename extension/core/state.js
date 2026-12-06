@@ -184,13 +184,20 @@ export class IslandState {
         }
     }
 
-    setExpanded(value, nowMs) {
+    // kind: what to expand (default: the current activity, the control centre on idle or a transient).
+    // Already expanded on another card + a kind: switch to it (the island morphs from card to card).
+    setExpanded(value, nowMs, kind = null) {
         value = !!value;
+        if (value && kind && this.expanded && this.expandedKind !== kind) {
+            this.expandedKind = kind;
+            this._onBlockChange(nowMs);
+            return this._changed();
+        }
         if (this.expanded === value)
             return false;
         if (value) {
             const {main} = this._pick(false);
-            this.expandedKind = main === 'idle' || TRANSIENT.includes(main) ? 'control-centre' : main;
+            this.expandedKind = kind ?? (main === 'idle' || TRANSIENT.includes(main) ? 'control-centre' : main);
         } else {
             this.expandedKind = null;
         }
@@ -201,6 +208,14 @@ export class IslandState {
 
     toggleExpanded(nowMs) {
         return this.setExpanded(!this.expanded, nowMs);
+    }
+
+    // Right-click and Ctrl+Alt+K: the control centre from any state; closes it when it is the open card.
+    // Closing returns to whatever activity is showing (layout() picks it again).
+    toggleControlCentre(nowMs) {
+        if (this.expanded && this.expandedKind === 'control-centre')
+            return this.setExpanded(false, nowMs);
+        return this.setExpanded(true, nowMs, 'control-centre');
     }
 
     swap() {

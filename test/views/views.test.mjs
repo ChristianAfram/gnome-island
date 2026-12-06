@@ -49,10 +49,13 @@ const SAMPLES = {
         {name: 'a.part', bytes: 512, rate: 0, active: 3}],
     'control-centre': [
         {hour: 15, minute: 42, format: '12h', cc: {wifi: {available: true, on: true, ssid: 'home'}, bt: {available: true, on: false},
-            dnd: false, volume: 0.56, muted: false, brightness: 0.72, workspaces: {count: 4, active: 1}}},
+            airplane: {available: false, on: false}, dnd: false, volume: 0.56, muted: false, brightness: 0.72, workspaces: {count: 4, active: 1}}},
         {hour: 15, minute: 42, format: '12h', cc: {wifi: {available: false, on: false, ssid: null}, bt: {available: false, on: false},
             dnd: true, volume: null, muted: true, brightness: null, workspaces: {count: 12, active: 9}}},
         {hour: 15, minute: 42, format: '24h', cc: null},
+        {hour: 15, minute: 42, format: '12h', cc: {wifi: {available: true, on: true, ssid: 'home'}, bt: {available: true, on: true},
+            airplane: {available: true, on: true}, dnd: true, volume: 0.56, muted: false, brightness: 0.72,
+            workspaces: {count: 4, active: 1}}},
     ],
 };
 SAMPLES.clock = SAMPLES.idle;
@@ -390,16 +393,18 @@ test('charging: text and battery fill', () => {
     v.destroy();
 });
 
-test('privacy: dots in order red, orange, green growing leftwards from CORE\'s 8 px box', () => {
+test('privacy: dots in order red, orange, green from x 0 in CORE\'s dots-wide box (mock .dots flex, gap 5)', () => {
     const v = build('privacy', 'overlay');
     v.update({camera: true, mic: true, screencast: true});
     const vis = ['screencast', 'mic', 'camera'].map(k => byClass(v.actor, `island-dot-${k}`)[0]);
-    assert.deepEqual(vis.map(d => d.x), [-28.5, -14.5, -0.5]);
-    assert.ok(vis.every(d => d.visible && d.width === 9 && d.y === -0.5));
+    assert.deepEqual(vis.map(d => d.x), [0, 14, 28]);
+    assert.ok(vis.every(d => d.visible && d.width === 9 && d.y === 0));
     assert.deepEqual(v.preferredSize('overlay'), {w: 37, h: 9});
     v.update({camera: true, mic: false, screencast: false});
     assert.deepEqual(vis.map(d => d.visible), [false, false, true]);
-    assert.equal(vis[2].x, -0.5);
+    assert.equal(vis[2].x, 0);
+    v.update({camera: true, mic: true, screencast: false});
+    assert.deepEqual([vis[1].x, vis[2].x], [0, 14]);
     v.destroy();
 });
 
@@ -474,6 +479,25 @@ test('control centre: tiles, toggles, sliders, calendar, workspaces, more', () =
     v.destroy();
 });
 
+test('control centre: airplane tile as in the mock (plane, wifi, bt, moon), no more button; gone again without rfkill', () => {
+    resetWorld();
+    const a = makeActions();
+    const v = build('control-centre', 'expanded', a);
+    v.update(SAMPLES['control-centre'][3]);
+    const name = b => b._icon._glyphName ?? b._icon.gicon.file.path.split('/').pop();
+    let conn = byClass(v.actor, 'island-cc-btn').filter(b => b.visible);
+    assert.deepEqual(conn.map(name), ['plane.svg', 'wifi.svg', 'bt.svg', 'moon.svg']);
+    assert.deepEqual(conn.map(b => [b.x, b.y]), [[13, 13], [81, 13], [13, 81], [81, 81]]);
+    assert.deepEqual(conn.map(b => b.classes.has('island-on')), [true, true, true, true]);
+    assert.equal(findAll(v.actor, x => x.visible !== false && /more/.test(x.style_class ?? '')).length, 0, 'no more button anywhere');
+    conn[0].click();
+    assert.deepEqual(a.calls.map(c => c[0]), ['cc.airplaneToggle']);
+    v.update(SAMPLES['control-centre'][0]);       // airplane {available:false}: the more button returns to slot 4
+    conn = byClass(v.actor, 'island-cc-btn').filter(b => b.visible);
+    assert.deepEqual(conn.map(name), ['wifi.svg', 'bt.svg', 'moon.svg', 'more.svg']);
+    v.destroy();
+});
+
 test('control centre calendar: December 2026, Monday and Sunday first, today circle', () => {
     for (const [weekStart, firstCol] of [[1, 1], [0, 2]]) {
         resetWorld();
@@ -500,4 +524,93 @@ test('control centre calendar: December 2026, Monday and Sunday first, today cir
         assert.ok(weekend.includes('5') && !weekend.includes('6') && !weekend.includes('7'));
         v.destroy();
     }
+});
+
+test('press feedback: every mock :active button shrinks while pressed and springs back (ease 200 ms), nothing left behind', () => {
+    resetWorld();
+    const press = (b, down) => {
+        b.pressed = down;
+        b.emit('notify::pressed');
+    };
+    const cases = [
+        ['control-centre', 'expanded', 'island-cc-btn', 0.92], ['control-centre', 'expanded', 'island-cc-round', 0.9],
+        ['music', 'expanded', 'island-mx-btn', 0.88], ['timer', 'expanded', 'island-tx-btn', 0.9],
+    ];
+    for (const [kind, mode, cls, scale] of cases) {
+        const v = build(kind, mode);
+        const buttons = byClass(v.actor, cls);
+        assert.ok(buttons.length >= 2, cls);
+        for (const b of buttons) {
+            assert.deepEqual(b.pivot, [0.5, 0.5], `${cls} shrinks around its centre`);
+            press(b, true);
+            assert.deepEqual([b.scale_x, b.scale_y], [scale, scale], cls);
+            press(b, false);
+            assert.deepEqual([b.scale_x, b.scale_y], [1, 1], cls);
+        }
+        // with the shell's ease(): one short ease per change, reversible mid-way
+        const b = buttons[0];
+        const eases = [];
+        b.ease = p => eases.push(p);
+        press(b, true);
+        press(b, false);
+        assert.deepEqual(eases.map(e => [e.scale_x, e.duration]), [[scale, 200], [1, 200]]);
+        v.destroy();
+        assert.equal(b.handlerCount(), 0, 'signals gone with the actor');
+    }
+    assert.equal(world.actors.size, 0);
+});
+
+test('privacy inset: card header items make room for the dots (mock --dotsw = dotsW + 12)', () => {
+    resetWorld();
+    const n = build('notification', 'drop');
+    n.update(SAMPLES.notification[0]);
+    const when = byClass(n.actor, 'island-card-when')[0];
+    n.setPrivacyInset(49);
+    assert.equal(when.margin_right, 49);
+    n.setPrivacyInset(0);
+    assert.equal(when.margin_right, 0);
+    const c = build('claude-needs', 'drop');
+    c.setPrivacyInset(21);
+    assert.equal(byClass(c.actor, 'island-card-when')[0].margin_right, 21);
+    const cc = build('claude-needs', 'compact');
+    assert.doesNotThrow(() => cc.setPrivacyInset(21));
+    const t = build('timer', 'expanded');
+    const lbl = byClass(t.actor, 'island-tx-label')[0];
+    const w0 = lbl.width;
+    t.setPrivacyInset(35);
+    assert.deepEqual([lbl.width, lbl.x + lbl.width], [w0 - 35, 557 - 30 - 35]);
+    const m = build('music', 'expanded');
+    const wave = byClass(m.actor, 'island-wave')[0];
+    const title = byClass(m.actor, 'island-mx-title')[0];
+    const [x0, tw0] = [wave.x, title.width];
+    assert.equal(x0, 557 - 30 - 32);
+    m.setPrivacyInset(21);
+    assert.deepEqual([wave.x, title.width], [x0 - 21, tw0 - 21]);
+    m.setPrivacyInset(0);
+    assert.deepEqual([wave.x, title.width], [x0, tw0]);
+    for (const v of [n, c, cc, t, m])
+        v.destroy();
+});
+
+test('control centre: long press on a connectivity tile opens the stock menu, not the toggle', () => {
+    resetWorld();
+    const a = makeActions();
+    const v = build('control-centre', 'expanded', a);
+    v.update(SAMPLES['control-centre'][0]);
+    v.setVisibleProgress(1);
+    const wifi = byClass(v.actor, 'island-cc-btn').filter(b => b.visible)[0];
+    const fireDue = () => { for (const [id, t] of [...world.timers]) if (t.due <= world.now) { world.timers.delete(id); t.fn(); } };
+    const press = (ms) => {
+        wifi.pressed = true; wifi.emit('notify::pressed');
+        world.now += ms; fireDue();
+        wifi.pressed = false; wifi.emit('notify::pressed');
+        wifi.click();
+    };
+    press(600);
+    assert.deepEqual(a.calls.map(c => c[0]), ['cc.moreSettings']);
+    a.calls.length = 0;
+    press(100);
+    assert.deepEqual(a.calls.map(c => c[0]), ['cc.wifiToggle']);
+    assert.equal(world.timers.size, 0, 'no timer left after release');
+    v.destroy();
 });

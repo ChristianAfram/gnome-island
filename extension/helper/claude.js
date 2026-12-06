@@ -7,11 +7,16 @@ import { parseEvent, applyEvent, expireNeeds, needsList, isClaudeProc, staleClea
 const SCAN_MS = 3000;
 
 export class ClaudeSource {
-	/** @param {string} eventDir folder with <session_id>.json files @param {() => void} onChange @param {{procRoot?: string, uid?: number}} opts */
-	constructor(eventDir, onChange, { procRoot = '/proc' } = {}) {
+	/**
+	 * @param {string} eventDir folder with <session_id>.json files @param {() => void} onChange
+	 * @param {{procRoot?: string, scanRoot?: string}} opts procRoot: own uid (<root>/self) and pid liveness; scanRoot: the folder whose
+	 *   numeric entries are scanned for sessions (tests point it at a folder of links to their own fake processes).
+	 */
+	constructor(eventDir, onChange, { procRoot = '/proc', scanRoot = procRoot } = {}) {
 		this._dir = eventDir;
 		this._onChange = onChange;
 		this._proc = procRoot;
+		this._scan = scanRoot;
 		this._uid = -1; // own uid, read from <proc>/self at start
 		this._needs = new Map();
 		this._running = 0;
@@ -167,7 +172,7 @@ export class ClaudeSource {
 	async _countSessions() {
 		let names;
 		try {
-			const dir = Gio.File.new_for_path(this._proc);
+			const dir = Gio.File.new_for_path(this._scan);
 			const en = await dir.enumerate_children_async('standard::name', Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_LOW, null);
 			names = [];
 			for (;;) {
@@ -199,16 +204,16 @@ export class ClaudeSource {
 	async _isSession(pid) {
 		try {
 			const dec = new TextDecoder();
-			const [okComm, comm] = GLib.file_get_contents(`${this._proc}/${pid}/comm`);
+			const [okComm, comm] = GLib.file_get_contents(`${this._scan}/${pid}/comm`);
 			if (!okComm || dec.decode(comm).trim() !== 'claude') {
 				return false;
 			}
-			const [okCmd, cmd] = GLib.file_get_contents(`${this._proc}/${pid}/cmdline`);
+			const [okCmd, cmd] = GLib.file_get_contents(`${this._scan}/${pid}/cmdline`);
 			if (!okCmd || !isClaudeProc('claude', dec.decode(cmd))) {
 				return false;
 			}
 			if (this._uid >= 0) {
-				const info = await Gio.File.new_for_path(`${this._proc}/${pid}`).query_info_async('unix::uid', Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_LOW, null);
+				const info = await Gio.File.new_for_path(`${this._scan}/${pid}`).query_info_async('unix::uid', Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_LOW, null);
 				return info.get_attribute_uint32('unix::uid') === this._uid;
 			}
 			return true;

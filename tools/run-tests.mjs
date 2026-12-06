@@ -75,6 +75,38 @@ for (const f of gjsFiles) {
 	}
 	results.push({label: r.label, pass: r.code === 0 ? 1 : 0, fail: r.code === 0 ? 0 : 1, out: r.out});
 }
+
+// 2b. Rust helper (helper-rs/): cargo test, then every bus test that honours ISLAND_HELPER_CMD again with the release binary.
+// Skipped with a note when cargo is missing. cargo runs niced and builds only inside helper-rs/target.
+{
+	const hasCargo = spawnSync('cargo', ['--version'], {encoding: 'utf8'}).status === 0;
+	const manifest = path.join(root, 'helper-rs', 'Cargo.toml');
+	if (!hasCargo || !fs.existsSync(manifest)) {
+		console.log('note: cargo or helper-rs/ missing, Rust helper tests skipped');
+	} else {
+		const t = run('cargo test (helper-rs)', 'nice', ['-n', '10', 'cargo', 'test', '--manifest-path', manifest]);
+		const m = [...t.out.matchAll(/test result: \w+\. (\d+) passed; (\d+) failed/g)];
+		const cp = m.reduce((n, x) => n + Number(x[1]), 0);
+		const cf = m.reduce((n, x) => n + Number(x[2]), 0);
+		results.push({label: t.label, pass: cp, fail: t.code && !cf ? 1 : cf, out: t.out});
+		const b = run('cargo build --release (helper-rs)', 'nice', ['-n', '10', 'cargo', 'build', '--release', '--manifest-path', manifest]);
+		const bin = path.join(root, 'helper-rs', 'target', 'release', 'island-helper');
+		if (b.code !== 0 || !fs.existsSync(bin)) {
+			results.push({label: b.label, pass: 0, fail: 1, out: b.out});
+		} else {
+			for (const f of gjsFiles.filter(f => fs.readFileSync(f, 'utf8').includes('ISLAND_HELPER_CMD'))) {
+				tmpBase ??= fs.mkdtempSync(path.join(process.env.ISLAND_TEST_TMP || os.tmpdir(), 'island-tests-'));
+				fs.chmodSync(tmpBase, 0o700);
+				const rt = fs.mkdtempSync(path.join(tmpBase, 'rt-'));
+				fs.chmodSync(rt, 0o700);
+				const env = {...process.env, GIO_USE_VFS: 'local', XDG_RUNTIME_DIR: rt, ISLAND_HELPER_CMD: bin};
+				delete env.DBUS_SESSION_BUS_ADDRESS;
+				const r = run(`gjs ${rel(f)} [rust helper]`, 'dbus-run-session', ['--', 'gjs', '-m', rel(f)], {env});
+				results.push({label: r.label, pass: r.code === 0 ? 1 : 0, fail: r.code === 0 ? 0 : 1, out: r.out});
+			}
+		}
+	}
+}
 if (tmpBase) {
 	fs.rmSync(tmpBase, {recursive: true, force: true});
 }

@@ -22,7 +22,12 @@ function sandbox() {
 		HOME: path.join(base, 'home'),     // defaults would land here, never in the real home
 		ISLAND_INSTALL_DIR: path.join(base, 'ext', 'island@christianafram.github.io'),
 		ISLAND_BACKUP_DIR: path.join(base, 'backups'),
+		ISLAND_BIN_DIR: path.join(base, 'bin-out'),           // the Rust helper binary lands here, not in ~/.local/bin
+		ISLAND_UNIT_DIR: path.join(base, 'units'),            // and its unit file here, not in ~/.config/systemd/user
+		ISLAND_SKIP_BUILD: '1',                               // no cargo in this test: a stub binary stands in
+		ISLAND_HELPER_BIN: path.join(base, 'stub-island-helper'),
 	};
+	fs.writeFileSync(env.ISLAND_HELPER_BIN, '#!/bin/sh\nexit 0\n', {mode: 0o755});
 	return {base, env, run: () => spawnSync('bash', [script], {env, encoding: 'utf8'})};
 }
 
@@ -35,6 +40,12 @@ test('install.sh: copies extension/ into the override dir and compiles the schem
 		for (const f of ['metadata.json', 'extension.js', 'stylesheet.css', 'core/panel-hide.js', 'helper/island-hook.sh',
 			'schemas/org.gnome.shell.extensions.island.gschema.xml', 'schemas/gschemas.compiled'])
 			assert.ok(fs.existsSync(path.join(dest, f)), f);
+		// Rust helper: the (stub) binary and the unit file are copied to the override dirs, nothing is enabled or started
+		assert.ok(fs.existsSync(path.join(sb.env.ISLAND_BIN_DIR, 'island-helper')), 'helper binary installed');
+		const unit = fs.readFileSync(path.join(sb.env.ISLAND_UNIT_DIR, 'island-helper.service'), 'utf8');
+		assert.match(unit, /ExecStart=%h\/\.local\/bin\/island-helper/);
+		assert.match(unit, /MemoryMax=64M/);
+		assert.equal(fs.existsSync(path.join(sb.env.ISLAND_UNIT_DIR, 'default.target.wants')), false, 'unit not enabled');
 		assert.equal(fs.existsSync(path.join(sb.base, 'live-calls')), false, 'no gsettings/gnome-extensions/dconf call');
 		assert.equal(fs.existsSync(path.join(sb.base, 'home')), false, 'nothing written to the default location');
 		// Second run backs up the old copy outside the extensions folder.

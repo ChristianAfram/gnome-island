@@ -23,6 +23,7 @@ export class ClaudeNeedsView extends BaseView {
             this._card = new Card(this._root, CARD_H['claude-needs']);
             return;
         }
+        this._card = null;
         const host = this.mode === 'bubble' ? null : leadSlot(this._root);
         const pulse = binBox('island-pulse-box', {x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
         pulse.set_size(GLYPH.pulse, GLYPH.pulse);
@@ -78,6 +79,10 @@ export class ClaudeNeedsView extends BaseView {
 function ring(size, getValue, opts) {
     return drawingArea('island-usage-ring', size, size, (cr, w, h) => drawUsageRing(cr, w, h, getValue(), opts));
 }
+
+ClaudeNeedsView.prototype.setPrivacyInset = function (px) {
+    this._card?.setInset(px);
+};
 
 export class ClaudeView extends BaseView {
     constructor(kind, ctx) {

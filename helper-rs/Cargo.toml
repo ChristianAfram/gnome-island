@@ -1,0 +1,26 @@
+[package]
+name = "island-helper"
+version = "0.1.0"
+edition = "2021"
+description = "GNOME Island helper service (Rust port of extension/helper/island-helper.js)"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "island-helper"
+path = "src/main.rs"
+
+[dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+tokio = { version = "1", default-features = false, features = ["rt", "time", "sync", "signal", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+inotify = { version = "0.11", default-features = false, features = ["stream"] }
+futures-core = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

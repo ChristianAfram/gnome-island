@@ -267,3 +267,100 @@ export function cornerPath(w, h, r, smoothing = CORNER_SMOOTHING) {
     cmds.push(['Z']);
     return cmds;
 }
+
+// ---------------------------------------------------------------- privacy dots (mock .dots and render())
+// 9 px dots, 5 px apart (red screencast, orange mic, green camera). On a pill (idle, compact, greeting) the
+// box sits 20 px from the shape's right end, centred 28 px down (+ the mock's --vo: half the height change,
+// within +-6), and the pill widens by dotsW + 16 on the trailing side (both sides for the idle clock, so it
+// stays centred) while the content keeps its place. On a card it sits in the header row: centre y and right
+// inset per card kind (mock DEFS dots: [centreY, right]); the header's trailing item moves left by dotsW + 12.
+// Moves between places with a 420 ms cubic-bezier(.23,1,.32,1) transition.
+export const DOTS = Object.freeze({size: 9, gap: 5, pillRight: 20, pillCentreY: 28, vo: 6, pillPad: 16, headerGap: 12,
+    moveMs: 420, ease: Object.freeze([0.23, 1, 0.32, 1])});
+export const DOTS_CARD = Object.freeze({
+    'control-centre': Object.freeze([65.5, 42]),
+    idle: Object.freeze([65.5, 42]),
+    clock: Object.freeze([65.5, 42]),
+    music: Object.freeze([68, 30]),
+    timer: Object.freeze([43, 30]),
+    notification: Object.freeze([39.5, 30]),
+    'claude-needs': Object.freeze([50.5, 30]),
+});
+// Cards the mock does not draw use the notification card's header row.
+export const DOTS_CARD_DEFAULT = DOTS_CARD.notification;
+
+export function dotsWidth(n) {
+    const k = clamp(Math.round(num(n) ? n : 0), 0, 3);
+    return k ? k * DOTS.size + (k - 1) * DOTS.gap : 0;
+}
+
+const isPillMode = (mode, kind) => mode === 'idle' || mode === 'compact' || (mode === 'drop' && kind === 'greeting');
+
+/** Shape size with n privacy dots showing (pill modes widen; cards and bubbles do not). */
+export function withPrivacy(size, mode, kind, n) {
+    const w = dotsWidth(n);
+    if (!w || !isPillMode(mode, kind) || mode === 'drop')
+        return size;
+    const extra = w + DOTS.pillPad;
+    const lead = size.lead ?? (size.w - IDLE.w) / 2;
+    const trail = size.trail ?? (size.w - IDLE.w) / 2;
+    const sym = mode === 'idle' || kind === 'idle' || kind === 'clock';
+    const nl = lead + (sym ? extra : 0);
+    const nt = trail + extra;
+    return shape(IDLE.w + nl + nt, size.h, size.r, nl, nt);
+}
+
+/** Header inset a card's trailing header item gets while n dots show (mock --dotsw). */
+export function dotsHeaderInset(n) {
+    const w = dotsWidth(n);
+    return w ? w + DOTS.headerGap : 0;
+}
+
+/**
+ * Target place of the dots box for the current shape: {right, cy} = inset of the box's right edge from the
+ * shape's right edge, and the y of its centre from the shape's top. h = current shape height (pills).
+ */
+export function dotsPlace(mode, kind, h = IDLE.h) {
+    if (isPillMode(mode, kind))
+        return {right: DOTS.pillRight, cy: DOTS.pillCentreY + clamp(((num(h) ? h : IDLE.h) - IDLE.h) / 2, -DOTS.vo, DOTS.vo)};
+    const d = DOTS_CARD[kind] ?? DOTS_CARD_DEFAULT;
+    return {right: d[1], cy: d[0]};
+}
+
+/** CSS cubic-bezier(x1, y1, x2, y2) as a function of 0..1 (Newton + bisection on x). */
+export function cubicBezier(x1, y1, x2, y2) {
+    const bx = t => ((1 - 3 * x2 + 3 * x1) * t + (3 * x2 - 6 * x1)) * t * t + 3 * x1 * t;
+    const by = t => ((1 - 3 * y2 + 3 * y1) * t + (3 * y2 - 6 * y1)) * t * t + 3 * y1 * t;
+    const dx = t => 3 * (1 - 3 * x2 + 3 * x1) * t * t + 2 * (3 * x2 - 6 * x1) * t + 3 * x1;
+    return u => {
+        if (!num(u) || u <= 0)
+            return 0;
+        if (u >= 1)
+            return 1;
+        let t = u;
+        for (let i = 0; i < 8; i++) {
+            const e = bx(t) - u;
+            const d = dx(t);
+            if (Math.abs(e) < 1e-6)
+                return by(t);
+            if (Math.abs(d) < 1e-6)
+                break;
+            t -= e / d;
+        }
+        let lo = 0;
+        let hi = 1;
+        t = u;
+        for (let i = 0; i < 40; i++) {
+            const x = bx(t);
+            if (Math.abs(x - u) < 1e-6)
+                break;
+            if (x < u)
+                lo = t;
+            else
+                hi = t;
+            t = (lo + hi) / 2;
+        }
+        return by(t);
+    };
+}
+export const dotsEase = cubicBezier(...DOTS.ease);

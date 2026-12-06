@@ -71,6 +71,9 @@ export const CC = Object.freeze({w: 557, h: 290, pad: 30, cols: [150, 60, 60, 19
     power: {btn: 36, gap: 12, icon: 18},
     ws: {dot: 8, cur: 24, gap: 8, rowH: 12, rowGap: 9, labelH: 15}});
 
+// Press-shrink of buttons (:active transform scale): .cbtn .92, .rbtn .9, .cb .88, .rb .9.
+export const PRESS = Object.freeze({cbtn: 0.92, rbtn: 0.9, cb: 0.88, rb: 0.9});
+
 // Privacy dots (.dots): 9 px, gap 5; order left to right: screencast, mic, camera.
 export const DOTS = Object.freeze({size: 9, gap: 5});
 

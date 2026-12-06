@@ -18,7 +18,8 @@ export class Input {
     /**
      * @param registry core/registry.js Registry (owns every connection and timer)
      * @param opts {pill, bubble, stage, escBinding: {add(fn), remove()} | null,
-     *              onHover(bool), onClick(), onLongPress(), onBubbleClick(), onClose()}
+     *              onHover(bool), onClick(), onLongPress(), onBubbleClick(), onSecondaryClick(), onClose()}
+     * Right button (3) on the pill or the bubble: onSecondaryClick on release over the same actor.
      */
     constructor(registry, opts) {
         this._reg = registry;
@@ -27,6 +28,7 @@ export class Input {
         this._pressed = false;
         this._longFired = false;
         this._bubblePressed = false;
+        this._secondary = null;        // actor the right button went down on
         this._captureId = 0;
         this._escOn = false;
         this.longPressMs = LONG_PRESS_MS;
@@ -38,31 +40,54 @@ export class Input {
         const STOP = Clutter.EVENT_STOP;
         const PROP = Clutter.EVENT_PROPAGATE;
         r.connect(pill, 'notify::hover', () => this._o.onHover?.(!!pill.hover), 'hover');
+        // A press on a reactive child (a card button) belongs to it: no pill long press / expand.
+        const fromChild = event => {
+            const src = global.stage?.get_event_actor?.(event);
+            return !!src && src !== pill && src.reactive;
+        };
         r.connectEvent(pill, 'button-press-event', (_a, event) => {
-            if (event.get_button() !== 1)
+            if (fromChild(event))
+                return PROP;
+            const b = event.get_button();
+            if (b === 3)
+                return this._secondaryPress(pill);
+            if (b !== 1)
                 return PROP;
             this._press();
             return STOP;
         }, STOP, 'press');
         r.connectEvent(pill, 'button-release-event', (_a, event) => {
-            if (event.get_button() !== 1)
+            if (fromChild(event))
+                return PROP;
+            const b = event.get_button();
+            if (b === 3)
+                return this._secondaryRelease(pill);
+            if (b !== 1)
                 return PROP;
             this._release();
             return STOP;
         }, STOP, 'release');
         r.connectEvent(pill, 'leave-event', () => {
             this._cancelPress();
+            if (this._secondary === pill)
+                this._secondary = null;
             return PROP;
         }, PROP, 'leave');
         if (bubble) {
             r.connectEvent(bubble, 'button-press-event', (_a, event) => {
-                if (event.get_button() !== 1)
+                const b = event.get_button();
+                if (b === 3)
+                    return this._secondaryPress(bubble);
+                if (b !== 1)
                     return PROP;
                 this._bubblePressed = true;
                 return STOP;
             }, STOP, 'bubble-press');
             r.connectEvent(bubble, 'button-release-event', (_a, event) => {
-                if (event.get_button() !== 1 || !this._bubblePressed)
+                const b = event.get_button();
+                if (b === 3)
+                    return this._secondaryRelease(bubble);
+                if (b !== 1 || !this._bubblePressed)
                     return PROP;
                 this._bubblePressed = false;
                 this._o.onBubbleClick?.();
@@ -70,9 +95,25 @@ export class Input {
             }, STOP, 'bubble-release');
             r.connectEvent(bubble, 'leave-event', () => {
                 this._bubblePressed = false;
+                if (this._secondary === bubble)
+                    this._secondary = null;
                 return PROP;
             }, PROP, 'bubble-leave');
         }
+    }
+
+    _secondaryPress(actor) {
+        this._cancelPress();
+        this._secondary = actor;
+        return Clutter.EVENT_STOP;
+    }
+
+    _secondaryRelease(actor) {
+        if (this._secondary !== actor)
+            return Clutter.EVENT_PROPAGATE;
+        this._secondary = null;
+        this._o.onSecondaryClick?.();
+        return Clutter.EVENT_STOP;
     }
 
     _press() {
@@ -143,6 +184,7 @@ export class Input {
 
     destroy() {
         this._cancelPress();
+        this._secondary = null;
         this.setExpanded(false);
     }
 }

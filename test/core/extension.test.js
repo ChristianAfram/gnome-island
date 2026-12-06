@@ -549,6 +549,68 @@ test('missing settings keys: defaults are used and logged once, get_* is never c
 	teardown();
 });
 
+test('right-click and Ctrl+Alt+K: the control centre from any state; again closes it and the activity returns', async () => {
+	const ext = setup();
+	_resetGreetingForTests();
+	setSetting('org.gnome.shell.extensions.island', 'greeting-enabled', false);
+	ext.enable();
+	await settleAsync();
+	advance(150);
+	const p = pill();
+	const right = a => {
+		a.emit('button-press-event', ev(Clutter.EventType.BUTTON_PRESS, {button: 3}));
+		a.emit('button-release-event', ev(Clutter.EventType.BUTTON_RELEASE, {button: 3}));
+	};
+	const left = a => {
+		a.emit('button-press-event', ev(Clutter.EventType.BUTTON_PRESS));
+		a.emit('button-release-event', ev(Clutter.EventType.BUTTON_RELEASE));
+	};
+	const shown = () => [ext._spec.mainKind, ext._spec.mainMode];
+	// idle: right-click -> control centre; right-click again -> idle
+	right(p);
+	assert.deepEqual(shown(), ['control-centre', 'expanded']);
+	right(p);
+	assert.deepEqual(shown(), ['idle', 'idle']);
+	// music: right-click -> control centre (not the player); closing returns to the music pill
+	good.instance().emit('music', {title: 'song', status: 'Playing'});
+	advance(150);
+	assert.deepEqual(shown(), ['music', 'compact']);
+	right(p);
+	assert.deepEqual(shown(), ['control-centre', 'expanded']);
+	settleFrames();
+	assert.deepEqual([p.width, p.height], [557, 320]);
+	right(p);
+	assert.deepEqual(shown(), ['music', 'compact']);
+	// left-click still expands the activity; a right-click on the open player morphs to the control centre
+	left(p);
+	assert.deepEqual(shown(), ['music', 'expanded']);
+	right(p);
+	assert.deepEqual(shown(), ['control-centre', 'expanded']);
+	right(p);
+	assert.deepEqual(shown(), ['music', 'compact']);
+	// the bubble's right-click does the same
+	good.instance().emit('claude', {running: 2});
+	advance(150);
+	const bubble = p.get_parent().children.find(c => c.name === 'island-bubble');
+	right(bubble);
+	assert.deepEqual(shown(), ['control-centre', 'expanded']);
+	right(bubble);
+	assert.equal(ext._spec.mainMode, 'compact');
+	// Ctrl+Alt+K: control centre specifically, from the player too; again closes
+	left(p);
+	assert.equal(ext._spec.mainMode, 'expanded');
+	world.keybindings.get('toggle-shortcut')();
+	assert.deepEqual(shown(), ['control-centre', 'expanded']);
+	world.keybindings.get('toggle-shortcut')();
+	assert.equal(ext._spec.mainMode, 'compact');
+	world.keybindings.get('toggle-shortcut')();
+	assert.deepEqual(shown(), ['control-centre', 'expanded']);
+	ext._actions.run('island.controlCentre');
+	assert.equal(ext._spec.mainMode, 'compact');
+	ext.disable();
+	teardown();
+});
+
 test('shortcuts ignore autorepeat; Ctrl+Alt+K does nothing while the overview is visible', async () => {
 	const ext = setup();
 	_resetGreetingForTests();

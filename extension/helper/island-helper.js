@@ -32,6 +32,8 @@ const paths = {
 	timers: `${rtDir}/timers.json`,
 	usage: env('ISLAND_USAGE_FILE') || `${home}/.claude/usage/latest.json`,
 	downloads: env('ISLAND_DOWNLOADS_DIR') || `${home}/Downloads`,
+	// Test mode only (ISLAND_TEST_MODE=1): scan another folder than /proc for sessions, so a test sees only its own fakes.
+	procScan: (env('ISLAND_TEST_MODE') === '1' && env('ISLAND_PROC_ROOT')) || '/proc',
 };
 
 class Service {
@@ -44,7 +46,7 @@ class Service {
 		this._lastEmitMs = 0;
 		this._text = '';
 		const changed = () => this._scheduleRecompute();
-		this.claude = new ClaudeSource(paths.events, changed);
+		this.claude = new ClaudeSource(paths.events, changed, { scanRoot: paths.procScan });
 		this.usage = new UsageSource(paths.usage, changed);
 		this.downloads = new DownloadSource(paths.downloads, changed);
 		this.timers = new TimerSource(paths.timers, changed);

@@ -20,6 +20,9 @@ const work = `${rt}/work-${GLib.random_int_range(0, 1e9)}`;
 GLib.mkdir_with_parents(`${work}/dl`, 0o700);
 GLib.mkdir_with_parents(`${work}/bin`, 0o700);
 const usageFile = `${work}/usage.json`;
+const procDir = `${work}/proc`; // the helper scans only this folder for sessions: links to our own fake processes
+GLib.mkdir_with_parents(procDir, 0o700);
+const linkProc = sub => Gio.File.new_for_path(`${procDir}/${sub.get_identifier()}`).make_symbolic_link(`/proc/${sub.get_identifier()}`, null);
 const dlDir = `${work}/dl`;
 const eventDir = `${rt}/island/claude`;
 
@@ -58,7 +61,10 @@ function startHelper() {
 	l.setenv('XDG_RUNTIME_DIR', rt, true);
 	l.setenv('ISLAND_USAGE_FILE', usageFile, true);
 	l.setenv('ISLAND_DOWNLOADS_DIR', dlDir, true);
-	return l.spawnv(['gjs', '-m', helperJs]);
+	l.setenv('ISLAND_TEST_MODE', '1', true);
+	l.setenv('ISLAND_PROC_ROOT', procDir, true);
+	const alt = GLib.getenv('ISLAND_HELPER_CMD'); // run the same checks against another helper (the Rust binary)
+	return l.spawnv(alt ? [alt] : ['gjs', '-m', helperJs]);
 }
 function runHook(json) {
 	const p = new Gio.SubprocessLauncher({ flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE });
@@ -90,16 +96,21 @@ await second.wait_async(null).catch(() => {});
 await sleep(100);
 ok(second.get_if_exited() && second.get_exit_status() === 1, 'a second helper exits with 1 (name already owned)');
 
-// ---- running sessions
+// ---- running sessions (only our own fakes are visible: real claude processes on this machine cannot disturb the counts)
+ok(baseRunning === 0, 'scan sees only the test folder of process links', `base ${baseRunning}`);
 const fake = Gio.Subprocess.new([`${work}/bin/claude`, '300'], Gio.SubprocessFlags.NONE);
-const tRun = await waitFor(async () => (await view()).claude.running === baseRunning + 1, 6000, 100);
-ok(tRun >= 0, 'fake claude process is counted within one scan', `${Math.round(tRun)} ms, base ${baseRunning}`);
+linkProc(fake);
+const tRun = await waitFor(async () => (await view()).claude.running === 1, 6000, 100);
+ok(tRun >= 0, 'fake claude process is counted within one scan', `${Math.round(tRun)} ms`);
 const fake2 = Gio.Subprocess.new(['sh', '-c', `exec -a claude ${work}/bin/claude 300`], Gio.SubprocessFlags.NONE); // argv0 claude, comm claude too
+const imposter = Gio.Subprocess.new(['sh', '-c', `exec -a ugrep ${work}/bin/claude 300`], Gio.SubprocessFlags.NONE); // comm claude, argv0 not
 await sleep(100);
-const imposter = Gio.Subprocess.new([`${work}/bin/claude`, '300'], Gio.SubprocessFlags.NONE);
+linkProc(fake2);
+linkProc(imposter);
 fake.force_exit();
-const tGone = await waitFor(async () => (await view()).claude.running <= baseRunning + 2, 6000, 100);
-ok(tGone >= 0, 'process end is noticed');
+const tGone = await waitFor(async () => (await view()).claude.running === 1, 6000, 100);
+await sleep(3200); // one more scan: the count stays at exactly the one real-looking session
+ok(tGone >= 0 && (await view()).claude.running === 1, 'process end is noticed; a comm-only imposter is not counted', `${(await view()).claude.running}`);
 fake2.force_exit();
 imposter.force_exit();
 

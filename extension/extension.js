@@ -144,6 +144,7 @@ export default class IslandExtension extends Extension {
             onClick: () => this._onClick(),
             onLongPress: () => this._actions.run('island.openApp'),
             onBubbleClick: () => this._onBubbleClick(),
+            onSecondaryClick: () => this._toggleControlCentre(),
             onClose: () => this._setExpanded(false),
         });
         this._input.attach();
@@ -161,9 +162,9 @@ export default class IslandExtension extends Extension {
             reg.onDispose(() => Main.wm.removeKeybinding('toggle-shortcut'));
             Main.wm.addKeybinding('toggle-shortcut', this._settings, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
                 Shell.ActionMode.NORMAL, guard(() => {
-                    if (Main.overview.visible)
+                    if (Main.overview.visible || this._state.blocked.fullscreen)
                         return;
-                    this._toggleExpanded();
+                    this._toggleControlCentre();
                 }, 'toggle-shortcut'));
         }
 
@@ -445,6 +446,13 @@ export default class IslandExtension extends Extension {
         this._setExpanded(!this._state.expanded);
     }
 
+    // Right-click on the island and Ctrl+Alt+K: the control centre from any state, morphing from what shows;
+    // again while it is open closes it and the island returns to the activity.
+    _toggleControlCentre() {
+        if (this._state?.toggleControlCentre(this._now()))
+            this._renderNow();
+    }
+
     _onClick() {
         const spec = this._spec ?? this._state.layout();
         if (this._state.expanded)
@@ -475,6 +483,7 @@ export default class IslandExtension extends Extension {
         a.register('island.close', () => this._setExpanded(false));
         a.register('island.expand', () => this._setExpanded(true));
         a.register('island.toggle', () => this._toggleExpanded());
+        a.register('island.controlCentre', () => this._toggleControlCentre());
         a.register('island.dismiss', () => {
             if (this._state.dismissAlert(this._now()))
                 this._renderNow();

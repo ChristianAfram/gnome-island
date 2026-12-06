@@ -15,7 +15,7 @@ const CONTRACT_ACTIONS = [
 	'media.playPause', 'media.next', 'media.prev', 'media.seek', 'media.raise',
 	'notification.activate', 'notification.dismiss',
 	'claude.jump', 'timer.start', 'timer.pause', 'timer.resume', 'timer.cancel',
-	'cc.wifiToggle', 'cc.btToggle', 'cc.dndToggle', 'cc.setVolume', 'cc.setBrightness', 'cc.lock', 'cc.suspend', 'cc.powerOff',
+	'cc.wifiToggle', 'cc.btToggle', 'cc.airplaneToggle', 'cc.dndToggle', 'cc.setVolume', 'cc.setBrightness', 'cc.lock', 'cc.suspend', 'cc.powerOff',
 	'cc.logout', 'cc.settings', 'cc.moreSettings', 'cc.workspace',
 ];
 

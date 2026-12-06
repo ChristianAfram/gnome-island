@@ -77,13 +77,15 @@ test('first state: wifi, bluetooth, DND, volume, brightness, workspaces; nothing
 	const { col, src, writes } = setup();
 	src.start();
 	await advance(60);
+	await advance(60); // airplane state arrives after a lazy import: at most one more emit
 	assert.deepEqual(col.last('cc'), {
 		wifi: { available: true, on: true, ssid: 'Home' },
 		bt: { available: true, on: false },
+		airplane: { available: true, on: false },
 		dnd: false, volume: 0.5, muted: false, brightness: 0.7,
 		workspaces: { count: 3, active: 0 },
 	});
-	assert.equal(col.of('cc').length, 1);
+	assert.ok(col.of('cc').length <= 2);
 	assert.equal(writes.length, 0);
 	src.stop();
 	assertClean();
@@ -337,5 +339,39 @@ test('50 start/stop cycles leave nothing', async () => {
 		}
 		c.src.stop();
 	}
+	assertClean();
+});
+
+test('airplane mode: state from the shell rfkill manager, live; cc.airplaneToggle flips it; hidden when not shown', async () => {
+	const { col, src } = setup();
+	src.start();
+	await advance(60);
+	await advance(60); // the rfkill module is imported lazily; its first state may need one more flush
+	assert.deepEqual(col.last('cc').airplane, { available: true, on: false });
+	const m = world.rfkill;
+	actions['cc.airplaneToggle']();
+	assert.deepEqual(m.writes, [true]);
+	await advance(60);
+	assert.deepEqual(col.last('cc').airplane, { available: true, on: true });
+	m.setShow(false);
+	await advance(60);
+	assert.deepEqual(col.last('cc').airplane, { available: false, on: true });
+	actions['cc.airplaneToggle']();
+	assert.deepEqual(m.writes, [true], 'not shown by the shell: nothing toggled');
+	src.stop();
+	assert.equal(m.handlerCount(), 0, 'rfkill signals undone');
+	assertClean();
+});
+
+test('airplane mode: no rfkill manager -> available false, toggle harmless, rest still works', async () => {
+	const { col, src } = setup();
+	world.rfkillThrows = true;
+	src.start();
+	await advance(60);
+	await advance(60);
+	assert.deepEqual(col.last('cc').airplane, { available: false, on: false });
+	assert.equal(col.last('cc').wifi.on, true);
+	assert.doesNotThrow(() => actions['cc.airplaneToggle']());
+	src.stop();
 	assertClean();
 });

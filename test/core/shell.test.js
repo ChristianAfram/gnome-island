@@ -232,6 +232,7 @@ function makeInput() {
 		onClick: () => calls.push('click'),
 		onLongPress: () => calls.push('long'),
 		onBubbleClick: () => calls.push('bubble'),
+		onSecondaryClick: () => calls.push('right'),
 		onClose: () => calls.push('close'),
 	});
 	input.attach();
@@ -249,13 +250,37 @@ test('input: click under 500 ms is a click; holding 500 ms is a long press and n
 	advance(500);
 	pill.emit('button-release-event', ev(Clutter.EventType.BUTTON_RELEASE));
 	assert.deepEqual(calls, ['click', 'long']);
-	// Right button is ignored; leaving cancels the press.
+	// A right press is not a click or long press (it is the secondary click, on release); leaving cancels the press.
 	pill.emit('button-press-event', ev(Clutter.EventType.BUTTON_PRESS, {button: 3}));
+	advance(600);
 	pill.emit('button-press-event', ev(Clutter.EventType.BUTTON_PRESS));
 	pill.emit('leave-event', ev(Clutter.EventType.LEAVE));
 	advance(600);
 	pill.emit('button-release-event', ev(Clutter.EventType.BUTTON_RELEASE));
 	assert.deepEqual(calls, ['click', 'long']);
+	assert.equal(world.timers.size, 0);
+	reg.dispose();
+	root.destroy();
+});
+
+test('input: right-click on the pill or the bubble is the secondary click (release over the same actor; leave cancels)', () => {
+	const {reg, pill, bubble, calls, ev, root} = makeInput();
+	const r = (a, type) => a.emit(type, ev(type === 'button-press-event' ? Clutter.EventType.BUTTON_PRESS : Clutter.EventType.BUTTON_RELEASE, {button: 3}));
+	assert.equal(r(pill, 'button-press-event'), true, 'press taken (no shell menu under it)');
+	r(pill, 'button-release-event');
+	r(bubble, 'button-press-event');
+	r(bubble, 'button-release-event');
+	assert.deepEqual(calls, ['right', 'right']);
+	r(pill, 'button-press-event');
+	r(bubble, 'button-release-event');        // released over another actor: nothing
+	r(bubble, 'button-press-event');
+	bubble.emit('leave-event', ev(Clutter.EventType.LEAVE));
+	r(bubble, 'button-release-event');
+	r(pill, 'button-release-event');          // stale: the pill press was replaced by the bubble press
+	assert.deepEqual(calls, ['right', 'right']);
+	pill.emit('button-press-event', ev(Clutter.EventType.BUTTON_PRESS, {button: 2}));
+	pill.emit('button-release-event', ev(Clutter.EventType.BUTTON_RELEASE, {button: 2}));
+	assert.deepEqual(calls, ['right', 'right'], 'middle button ignored');
 	assert.equal(world.timers.size, 0);
 	reg.dispose();
 	root.destroy();
@@ -539,9 +564,10 @@ test('island: expanded control centre, views from the factory get ctx.mode, old 
 	s.setActivity('privacy', {mic: true}, 0);
 	island.render(s.layout());
 	settle();
-	assert.deepEqual([island.pill.width, island.pill.height, island.pill.x], [350, 56, 1625 - 100]);
+	// the mic dot widens the trailing side by 9 + 16 (mock render() extra); the leading side stays
+	assert.deepEqual([island.pill.width, island.pill.height, island.pill.x], [350 + 25, 56, 1625 - 100]);
 	assert.ok(island.bubble.visible);
-	assert.equal(island.bubble.x, island.pill.x + 350 + 12);
+	assert.equal(island.bubble.x, island.pill.x + 375 + 12);
 	assert.equal(island.bubble.width, 60);
 	assert.equal(island._bridge.visible, false, 'neck broken at rest');
 	const music = built.find(v => v.kind === 'music' && v.mode === 'compact');
@@ -603,4 +629,83 @@ test('island: the ticker only runs while something moves', () => {
 	settle();
 	assert.equal(tl._playing, false);
 	reg.dispose();
+});
+
+// Dots snap to whole pixels (crisp), so the centre may sit up to 0.5 px off the mock's fractional centre.
+function nearDots(got, exp) {
+	assert.ok(Math.abs(got.cy - exp.cy) <= 0.5, `cy ${got.cy} vs ${exp.cy}`);
+	assert.deepEqual({...got, cy: exp.cy}, exp);
+	assert.ok(Number.isInteger(got.cy - got.h / 2), 'dot top on a whole pixel');
+}
+
+test('island: privacy dots at the mock place (pill end 20 px, centre 28; card header rows), pill widens, clock stays centred', () => {
+	const built = [];
+	const factory = (kind, ctx) => {
+		const actor = new St.Widget();
+		const v = {actor, kind, mode: ctx.mode, insets: [],
+			preferredSize: m => (kind === 'music' && m === 'compact' ? {lead: 82, trail: 82} : null),
+			update() {}, setVisibleProgress() {}, setPrivacyInset(px) { this.insets.push(px); },
+			destroy() { this.destroyed = true; actor.destroy(); }};
+		built.push(v);
+		return v;
+	};
+	const {reg, island} = makeIsland(factory);
+	const s = new IslandState();
+	s.setClock({hour: 3, minute: 42, format: '12h'});
+	const dots = () => {
+		const a = built.find(v => v.kind === 'privacy' && !v.destroyed).actor;
+		return {right: island.pill.width - (a.x + a.width), cy: a.y + a.height / 2, w: a.width, h: a.height};
+	};
+	const clockCentre = () => {
+		const a = built.find(v => v.kind === 'idle' && !v.destroyed).actor;
+		return island.pill.x + a.x + a.width / 2;
+	};
+
+	// idle, all three dots: 37 wide box, 20 from the right end, centred 28 down; pill + (37 + 16) on BOTH sides
+	s.setActivity('privacy', {camera: true, mic: true, screencast: true}, 0);
+	island.render(s.layout());
+	settle();
+	assert.deepEqual([island.pill.width, island.pill.x], [190 + 2 * 53, 1625 - 53]);
+	nearDots(dots(), {right: 20, cy: 28, w: 37, h: 9});
+	assert.equal(clockCentre(), 1720, 'the clock stays centred on the monitor');
+
+	// compact music, one dot: trailing side + (9 + 16) only, content keeps its un-widened size and place
+	s.setActivity('privacy', {mic: true}, 0);
+	s.setActivity('music', {title: 'x'}, 0);
+	island.render(s.layout());
+	settle();
+	assert.deepEqual([island.pill.width, island.pill.x], [190 + 82 + 82 + 25, 1625 - 82]);
+	nearDots(dots(), {right: 20, cy: 28, w: 9, h: 9});
+	const music = built.find(v => v.kind === 'music' && v.mode === 'compact' && !v.destroyed);
+	assert.deepEqual([music.actor.x, music.actor.width], [0, 354], 'content not stretched under the dots');
+
+	// expanded music card: dots in the header row (centre 68, right 30), header item moved by dotsW + 12
+	s.setExpanded(true, 0);
+	island.render(s.layout());
+	frame(1000 / 60);
+	const mid = dots();
+	assert.ok(mid.right > 20 && mid.right < 30, `moving, not jumping (${mid.right})`);
+	settle();
+	assert.equal(island.pill.width, 557, 'cards do not widen');
+	nearDots(dots(), {right: 30, cy: 68, w: 9, h: 9});
+	const mx = built.find(v => v.kind === 'music' && v.mode === 'expanded' && !v.destroyed);
+	assert.deepEqual(mx.insets, [21]);
+
+	// control centre header row (centre 65.5, right 42)
+	s.setExpanded(false, 0);
+	s.setActivity('music', null, 0);
+	s.setExpanded(true, 0);
+	island.render(s.layout());
+	settle();
+	nearDots(dots(), {right: 42, cy: 65.5, w: 9, h: 9});
+
+	// dots gone: no overlay, inset back to 0, idle pill back to 190
+	s.setExpanded(false, 0);
+	s.setActivity('privacy', null, 0);
+	island.render(s.layout());
+	settle();
+	assert.equal(island.pill.width, 190);
+	assert.ok(built.filter(v => v.kind === 'privacy').every(v => v.destroyed));
+	reg.dispose();
+	assert.equal(leftovers().actors, 0);
 });

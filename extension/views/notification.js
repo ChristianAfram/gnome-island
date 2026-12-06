@@ -4,9 +4,9 @@
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 
-import {BaseView, binBox, glyph, label, multiLabel, place, setGlyph, setText, LINE} from './common.js';
+import {BaseView, binBox, easeTo, glyph, label, multiLabel, place, setGlyph, setText, LINE} from './common.js';
 import {CARD_H, CARD_W, NOTE} from './metrics.js';
-import {clean, relTime, usageAlertText} from './model.js';
+import {clean, usageAlertText} from './model.js';
 
 /**
  * The card layout. tile: 'app' (a gicon fills it), 'msg', 'claude', 'timer'.
@@ -49,6 +49,11 @@ export class Card {
         this.body = multiLabel('island-card-body', 16 * LINE, NOTE.bodyLines, {x_expand: true});
         this.body.margin_top = NOTE.bodyGap + (NOTE.bodyLineH - 16 * LINE) / 2;
         this.column.add_child(this.body);
+    }
+
+    // Privacy dots in the header row: the time moves left (mock .nt-top .when margin-right).
+    setInset(px) {
+        easeTo(this.when, {margin_right: Math.max(0, px)});
     }
 
     _setTile(kind, gicon) {
@@ -106,6 +111,10 @@ export class DropCardView extends BaseView {
         return {w: CARD_W, h: CARD_H[this.kind] ?? CARD_H.notification};
     }
 
+    setPrivacyInset(px) {
+        this._card.setInset(px);
+    }
+
     update(data) {
         super.update(data);
         const d = data ?? {};
@@ -121,8 +130,9 @@ export class DropCardView extends BaseView {
                 body: clean(d.label, 120)});
             break;
         default:
+            // Notifications carry no time (sources/notifications.js): a drop-in is shown as it arrives, so "now".
             this._card.fill({tile: 'app', gicon: d.gicon ?? null, app: d.appName || 'Notification',
-                when: relTime(d.sinceMs, Date.now()), title: d.title || d.appName || '', body: d.body ?? ''});
+                when: 'now', title: d.title || d.appName || '', body: d.body ?? ''});
         }
     }
 }

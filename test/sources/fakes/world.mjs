@@ -77,6 +77,8 @@ export function reset() {
 	world.systemCalls = [];
 	world.streams = [];
 	world.windows = [];
+	world.rfkill = null;
+	world.rfkillThrows = false;
 }
 reset();
 

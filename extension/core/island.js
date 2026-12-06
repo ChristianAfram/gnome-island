@@ -13,7 +13,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {
     sizeFor, hoverSize, cornerPath, IDLE, TOP_OFFSET, BAND_HEIGHT, OVERVIEW_FADE_MS, CORNER_SMOOTHING,
-    CONTENT_OUT_BLUR,
+    CONTENT_OUT_BLUR, DOTS, dotsWidth, withPrivacy, dotsPlace, dotsHeaderInset, dotsEase,
 } from '../lib/geometry.js';
 import {MorphModel, FrameTicker} from './morph.js';
 import {createFallbackView} from './fallback-view.js';
@@ -95,6 +95,10 @@ export class Island {
         this._leaving = null;          // {key, view, size}
         this._bubble = null;           // {key, view, size}
         this._overlay = null;          // privacy view
+        this._dotsN = 0;               // privacy dots showing
+        this._dotsAt = null;           // {right, cy} where the dots box is now
+        this._dotsAnim = null;         // {from, to, t} 420 ms move between pill end and card header
+        this._dotsTarget = null;       // {mode, kind} the dots are placed for
         this._spec = null;
         this._hover = false;
         this._hiddenForOverview = false;
@@ -204,6 +208,15 @@ export class Island {
         }
     }
 
+    // Optional view hook; a missing or throwing hook never breaks the island.
+    _call(view, name, ...args) {
+        try {
+            view?.[name]?.(...args);
+        } catch (e) {
+            this._log(`view ${name} failed:`, e?.message);
+        }
+    }
+
     _attach(container, view) {
         const a = view.actor;
         if (a && a.get_parent() !== container) {
@@ -229,14 +242,21 @@ export class Island {
         this._spec = spec;
         // Main.
         const {key, view} = this._view(spec.mainKind, spec.mainMode);
-        let size = sizeFor(spec.mainMode, spec.mainKind, this._preferred(view, spec.mainMode));
-        if (this._hover && (spec.mainMode === 'idle' || spec.mainMode === 'compact'))
+        // Privacy dots widen a pill on its trailing side (both sides for the clock); the content keeps the
+        // un-widened size and place (mock render(): extra = dotsW + 16, --dx).
+        const dotsN = spec.overlay ? ['screencast', 'mic', 'camera'].filter(k => spec.overlay[k]).length : 0;
+        const base = sizeFor(spec.mainMode, spec.mainKind, this._preferred(view, spec.mainMode));
+        let size = withPrivacy(base, spec.mainMode, spec.mainKind, dotsN);
+        let content = base;
+        if (this._hover && (spec.mainMode === 'idle' || spec.mainMode === 'compact')) {
             size = hoverSize(size);
+            content = hoverSize(base);
+        }
         if (!this._main || this._main.key !== key) {
             if (this._leaving && this._leaving.key !== key)
                 this._detach(this._leaving);
             this._leaving = this._main && this._main.key !== key ? this._main : null;
-            this._main = {key, view, size};
+            this._main = {key, view, size: content};
             this._attach(this._content, view);
             view.setVisibleProgress?.(0);
             this._update(view, spec.mainData);
@@ -244,7 +264,7 @@ export class Island {
             this._morph.setMain(size, {contentChanged: true});
         } else {
             const hoverOnly = this._main.hover !== this._hover;
-            this._main.size = size;
+            this._main.size = content;
             if (spec.mainData !== this._mainData) {
                 this._update(view, spec.mainData);
                 this._mainData = spec.mainData;
@@ -276,19 +296,34 @@ export class Island {
             this._morph.setBubble(null);
         }
 
-        // Privacy overlay dot.
+        // Privacy dots overlay: pill end or card header row (mock .dots), moving between them in 420 ms.
         if (spec.overlay) {
             if (!this._overlay) {
                 const o = this._view('privacy', 'overlay');
                 this._overlay = o;
                 this._attach(this._overlayBox, o.view);
                 o.view.setVisibleProgress?.(1);
+                this._dotsAt = null;
+                this._dotsAnim = null;
+                this._dotsTarget = null;
             }
             this._update(this._overlay.view, spec.overlay);
+            const t = this._dotsTarget;
+            if (t && (t.mode !== spec.mainMode || t.kind !== spec.mainKind) && this._dotsAt)
+                this._dotsAnim = {from: {...this._dotsAt}, t: 0};
+            this._dotsTarget = {mode: spec.mainMode, kind: spec.mainKind};
         } else if (this._overlay) {
             this._destroyView(this._overlay.key);
             this._overlay = null;
+            this._dotsAt = this._dotsAnim = this._dotsTarget = null;
         }
+        // The card's trailing header item makes room for the dots (mock --dotsw).
+        if (this._main.inset !== dotsN || this._main.insetView !== view) {
+            this._main.inset = dotsN;
+            this._main.insetView = view;
+            this._call(view, 'setPrivacyInset', dotsHeaderInset(dotsN));
+        }
+        this._dotsN = dotsN;
 
         this._ticker.start();
         this._apply();
@@ -296,7 +331,14 @@ export class Island {
 
     // Per-frame tick from the ticker (also runs from tests with a fake dt).
     _frame(dt) {
-        const moving = this._morph.step(dt);
+        let moving = this._morph.step(dt);
+        if (this._dotsAnim) {
+            this._dotsAnim.t += dt * 1000;
+            if (this._dotsAnim.t >= DOTS.moveMs)
+                this._dotsAnim = null;
+            else
+                moving = true;
+        }
         this._apply();
         if (this._morph.fade.done && this._leaving) {
             this._detach(this._leaving);
@@ -375,13 +417,19 @@ export class Island {
             }
         }
 
-        if (this._overlay) {
+        if (this._overlay && this._dotsTarget) {
             const a = this._overlay.view.actor;
-            const ow = 8;
-            const lineH = Math.min(h, IDLE.h);
-            const ox = w - Math.round(lineH / 2) - ow / 2 - 4;
-            a?.set_size(ow, ow);
-            a?.set_position(Math.max(0, ox), Math.round(lineH / 2 - ow / 2) + half);
+            const target = dotsPlace(this._dotsTarget.mode, this._dotsTarget.kind, sh.h);
+            let at = target;
+            if (this._dotsAnim) {
+                const k = dotsEase(this._dotsAnim.t / DOTS.moveMs);
+                const f = this._dotsAnim.from;
+                at = {right: f.right + (target.right - f.right) * k, cy: f.cy + (target.cy - f.cy) * k};
+            }
+            this._dotsAt = at;
+            const dw = Math.max(DOTS.size, dotsWidth(this._dotsN));
+            a?.set_size(dw, DOTS.size);
+            a?.set_position(Math.round(w - at.right - dw), Math.round(at.cy - DOTS.size / 2));
             this._overlayBox.set_size(w, h);
         }
 

@@ -98,7 +98,7 @@ export function margins(actor, {top = 0, right = 0, bottom = 0, left = 0} = {}) 
 }
 
 /** A circular button (St.Button) with one glyph in the middle. */
-export function roundButton(styleClass, glyphName, size, iconSize, onClick) {
+export function roundButton(styleClass, glyphName, size, iconSize, onClick, pressScale = null) {
     const b = new St.Button({style_class: styleClass, reactive: true, can_focus: false, track_hover: true,
         x_expand: false, y_expand: false});
     b.set_size(size, size);
@@ -107,7 +107,33 @@ export function roundButton(styleClass, glyphName, size, iconSize, onClick) {
     b._icon = icon;
     if (onClick)
         b._clickId = b.connect('clicked', () => onClick());
+    if (pressScale)
+        pressFeedback(b, pressScale);
     return b;
+}
+
+// Mock :active press-shrink (transform .2s cubic-bezier(.23,1,.32,1)): St.Button's `pressed` property
+// drives a short scale ease around the centre and back on release; a new press reverses a running ease.
+export const PRESS_MS = 200;
+export function pressFeedback(b, scale) {
+    b.set_pivot_point?.(0.5, 0.5);
+    b._pressScale = scale;
+    b.connect('notify::pressed', () => {
+        const s = b.pressed ? scale : 1;
+        if (typeof b.ease === 'function')
+            b.ease({scale_x: s, scale_y: s, duration: PRESS_MS, mode: Clutter.AnimationMode.EASE_OUT_QUINT});
+        else
+            b.set_scale(s, s);
+    });
+    return b;
+}
+
+/** Slide an actor property (a margin, x, width) like the mock's .42s margin transition; set at once without ease. */
+export function easeTo(actor, props, ms = 420) {
+    if (typeof actor?.ease === 'function' && ms > 0)
+        actor.ease({...props, duration: ms, mode: Clutter.AnimationMode.EASE_OUT_QUINT});
+    else
+        Object.assign(actor, props);
 }
 
 /** Cairo colour from [r, g, b, a]. */
@@ -291,6 +317,12 @@ export class BaseView {
     update(data) {
         this._data = data ?? null;
     }
+
+    /**
+     * CORE: privacy dots show in this card's header row; move the header's trailing item left by px (mock --dotsw:
+     * dotsW + 12, 0 when no dots). Cards override; pills and bubbles ignore it (CORE widens the pill instead).
+     */
+    setPrivacyInset(_px) {}
 
     destroy() {
         if (!this._root)

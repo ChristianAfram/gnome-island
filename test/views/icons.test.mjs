@@ -34,9 +34,9 @@ test('every glyph name used by the views exists', () => {
         for (const m of src.matchAll(/\['(?:bri|vol)', '([a-z-]+)'/g))
             used.add(m[1]);
     }
-    // names built in code: '<name>-dark' for the slider glyphs, play/pause swaps, HUD glyphs
+    // names built in code: '<name>-dark' for the slider glyphs, play/pause swaps, HUD glyphs, control-centre mk(name)
     for (const n of ['sun-dark', 'speaker-dark', 'speaker-muted', 'speaker-muted-dark', 'play', 'pause', 'play-orange',
-        'pause-orange', 'sun', 'speaker', 'claude-orange', 'timer-orange', 'msg'])
+        'pause-orange', 'sun', 'speaker', 'claude-orange', 'timer-orange', 'msg', 'plane', 'wifi', 'bt', 'moon', 'more'])
         used.add(n);
     const missing = [...used].filter(n => !ICONS[n] && !n.startsWith('island-'));
     assert.deepEqual(missing, []);

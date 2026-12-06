@@ -4,8 +4,8 @@
 // pausedRemainingMs|null, totalMs}. tick(nowMs) once a second.
 
 
-import {BaseView, centred, endText, glyph, label, leadSlot, place, roundButton, setGlyph, setText, textAt} from './common.js';
-import {BUBBLE_W, CARD_H, CARD_W, GLYPH, TIMER_X, WINGS} from './metrics.js';
+import {BaseView, centred, easeTo, endText, glyph, label, leadSlot, place, roundButton, setGlyph, setText, textAt} from './common.js';
+import {BUBBLE_W, CARD_H, CARD_W, GLYPH, PRESS, TIMER_X, WINGS} from './metrics.js';
 import {clean, timerPaused, timerText} from './model.js';
 
 export class TimerView extends BaseView {
@@ -28,9 +28,9 @@ export class TimerView extends BaseView {
         const h = CARD_H.timer;
         const y = (h - TIMER_X.btn) / 2;
         this._pause = roundButton('island-tx-btn island-tx-pause', 'pause-orange', TIMER_X.btn, TIMER_X.icon,
-            () => this._togglePause());
+            () => this._togglePause(), PRESS.rb);
         this._cancel = roundButton('island-tx-btn island-tx-cancel', 'x', TIMER_X.btn, TIMER_X.icon,
-            () => this._data?.id && this.run('timer.cancel', this._data.id));
+            () => this._data?.id && this.run('timer.cancel', this._data.id), PRESS.rb);
         place(this._pause, TIMER_X.padX, y);
         place(this._cancel, TIMER_X.padX + TIMER_X.btn + TIMER_X.gap, y);
         this._root.add_child(this._pause);
@@ -40,9 +40,16 @@ export class TimerView extends BaseView {
         const w = 300;
         const x = CARD_W - TIMER_X.padX - w;
         this._label = textAt(label('island-tx-label'), x, blockTop, w, TIMER_X.lblH, 16);
+        this._labelW = w;
         this._time = textAt(label('island-tx-big'), x, blockTop + TIMER_X.lblH, w, TIMER_X.bigH, 60);
         this._root.add_child(this._label);
         this._root.add_child(this._time);
+    }
+
+    // Privacy dots in the header row: the right-aligned label ends px further left (mock .tx .lbl margin-right).
+    setPrivacyInset(px) {
+        if (this._label)
+            easeTo(this._label, {width: Math.max(0, this._labelW - px)});
     }
 
     _togglePause() {

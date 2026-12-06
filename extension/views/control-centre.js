@@ -1,7 +1,7 @@
 // Control centre: the expanded idle card (mock cc), 557 x 290, padding 30, grid 150 60 60 197 / 150 70, gap 10.
-//   conn tile: 2 x 2 round buttons 56 (white .14, blue when on): [airplane], wifi, bluetooth, do not disturb;
-//     airplane only when the state carries it ({airplane: {available, on}}), otherwise the fourth slot is
-//     the "more" button (stock Quick Settings through cc.moreSettings).
+//   conn tile: 2 x 2 round buttons 56 (white .14, blue when on): airplane, wifi, bluetooth, do not disturb (mock);
+//     when cc.airplane is missing or {available:false} the airplane slot goes and the fourth slot is the "more"
+//     button (stock Quick Settings through cc.moreSettings).
 //   two vertical sliders (brightness, volume): white fill from the bottom, glyph 24 at 16 from the bottom,
 //     dark once the fill covers it; brightness hidden when null (volume then spans both columns).
 //   calendar tile: month title (red, uppercase), weekday letters, days; today in a red 23 px circle.
@@ -12,12 +12,14 @@
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import Shell from 'gi://Shell';
+import GLib from 'gi://GLib';
 
 import {BaseView, binBox, drawingArea, fixedBox, glyph, label, place, roundButton, setGlyph, setText, textAt} from './common.js';
 import {monthGrid} from './calendar-model.js';
 import {drawSlider} from './draw.js';
-import {CC, ccAreas} from './metrics.js';
+import {CC, PRESS, ccAreas} from './metrics.js';
 import {clamp} from './model.js';
+import {LONG_PRESS_MS} from '../lib/geometry.js';
 
 const SEND_MS = 50;      // at most one slider action per 50 ms while dragging
 const HOLD_MS = 400;     // incoming state does not move a slider for this long after a local change
@@ -84,8 +86,28 @@ export class ControlCentreView extends BaseView {
 
     _buildConn() {
         this._conn = this._tile(this._areas.conn, 'island-cc-conn');
+        // iOS: long press on a connectivity tile opens its full menu (here: the stock Quick Settings).
         const mk = (name, action) => {
-            const b = roundButton('island-cc-btn', name, CC.conn.btn, CC.conn.icon, () => this.run(action));
+            let held = 0, longFired = false;
+            const stop = () => { if (held) { GLib.Source.remove(held); held = 0; } };
+            const b = roundButton('island-cc-btn', name, CC.conn.btn, CC.conn.icon, () => {
+                if (!longFired)
+                    this.run(action);
+                longFired = false;
+            }, PRESS.cbtn);
+            b.connect('notify::pressed', () => {
+                stop();
+                if (b.pressed)
+                    longFired = false;
+                if (b.pressed && name !== 'more')
+                    held = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LONG_PRESS_MS, () => {
+                        held = 0; longFired = true;
+                        if (this._visible > 0)
+                            this.run('cc.moreSettings');
+                        return GLib.SOURCE_REMOVE;
+                    });
+            });
+            b.connect('destroy', stop);
             this._conn.add_child(b);
             return b;
         };
@@ -111,10 +133,9 @@ export class ControlCentreView extends BaseView {
             this._btn[k].visible = true;
             place(this._btn[k], slots[i][0], slots[i][1]);
         });
-        // With airplane present, "more" moves to the calendar header (right end).
+        // With airplane present the conn tile is exactly the mock's (plane, wifi, bt, moon) and there is no
+        // "more" button (the mock has none; the stock Quick Settings stay reachable from the overview's top bar).
         this._airplane = airplane;
-        if (this._calMore)
-            this._calMore.visible = airplane;
     }
 
     _setToggle(key, state) {
@@ -245,10 +266,6 @@ export class ControlCentreView extends BaseView {
     _buildCalendar() {
         this._cal = this._tile(this._areas.cal, 'island-cc-cal');
         this._calCells = [];
-        // The "more" button when the airplane toggle takes its slot in the conn tile.
-        this._calMore = roundButton('island-cc-more-small', 'more', 22, 16, () => this.run('cc.moreSettings'));
-        this._calMore.visible = false;
-        this._cal.add_child(this._calMore);
     }
 
     _renderCalendar(now = new Date()) {
@@ -274,9 +291,8 @@ export class ControlCentreView extends BaseView {
             this._calCells.push(a);
             return a;
         };
-        const head = add(textAt(label('island-cal-head'), padX + headPadL, top, innerW - headPadL - 26, headH, 12.5));
+        const head = add(textAt(label('island-cal-head'), padX + headPadL, top, innerW - headPadL, headH, 12.5));
         setText(head, g.title.toLocaleUpperCase());
-        place(this._calMore, area.w - padX - 22, top + (headH - 22) / 2, 22, 22);
         const cell = (col, y, h, cls, text) => {
             const box = binBox('island-cal-cell');
             const x0 = Math.round(padX + col * cw);
@@ -320,7 +336,7 @@ export class ControlCentreView extends BaseView {
         const x0 = (this._areas.power.w - 3 * btn - 2 * gap) / 2;
         const y = (this._areas.power.h - btn) / 2;
         [['lock', 'cc.lock'], ['suspend', 'cc.suspend'], ['power', 'cc.powerOff']].forEach(([name, action], i) => {
-            const b = roundButton('island-cc-round', name, btn, icon, () => this.run(action));
+            const b = roundButton('island-cc-round', name, btn, icon, () => this.run(action), PRESS.rbtn);
             place(b, x0 + i * (btn + gap), y);
             tile.add_child(b);
         });
@@ -345,6 +361,8 @@ export class ControlCentreView extends BaseView {
         const {dot, cur, gap, rowH} = CC.ws;
         if (count !== this._wsCount) {
             this._wsCount = count;
+            const dead = new Set(this._wsDots);
+            this._signals = this._signals.filter(([obj]) => !dead.has(obj));
             for (const d of this._wsDots)
                 d.destroy();
             this._wsDots = [];

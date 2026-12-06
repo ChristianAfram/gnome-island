@@ -222,3 +222,22 @@ test('state: dismissById removes queued and current entries', () => {
 	assert.equal(s.alert, null);
 	assert.equal(s.dismissById('9', 1), false);
 });
+
+test('state: toggleControlCentre opens the control centre from any state, switches from an open card, closes back to the activity', () => {
+	const s = new IslandState();
+	s.setClock({hour: 1, minute: 2, format: '24h'});
+	s.setActivity('music', {title: 'x'}, 0);
+	assert.equal(s.toggleControlCentre(0), true);
+	assert.deepEqual([s.layout().mainKind, s.layout().mainMode], ['control-centre', 'expanded']);
+	assert.deepEqual(s.layout().mainData, {hour: 1, minute: 2, format: '24h', cc: null});
+	assert.equal(s.toggleControlCentre(0), true);
+	assert.deepEqual([s.layout().mainKind, s.layout().mainMode], ['music', 'compact']);
+	s.setExpanded(true, 0);
+	assert.equal(s.layout().mainKind, 'music', 'a plain expand opens the activity');
+	assert.equal(s.toggleControlCentre(0), true);
+	assert.equal(s.layout().mainKind, 'control-centre', 'switched card to card');
+	assert.equal(s.expanded, true);
+	assert.equal(s.setExpanded(true, 0, 'control-centre'), false, 'already there: no change');
+	s.toggleControlCentre(0);
+	assert.equal(s.expanded, false);
+});

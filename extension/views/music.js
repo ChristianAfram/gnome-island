@@ -9,10 +9,10 @@
 import St from 'gi://St';
 import Gio from 'gi://Gio';
 
-import {BaseView, binBox, drawingArea, fixedBox, label, leadSlot, place, roundButton, setGlyph, setText, textAt,
+import {BaseView, binBox, drawingArea, easeTo, fixedBox, label, leadSlot, place, roundButton, setGlyph, setText, textAt,
     trailSlot, centred} from './common.js';
 import {drawArtMask, drawBar} from './draw.js';
-import {BUBBLE_W, CARD_W, GLYPH, MUSIC_X, WAVE, WINGS} from './metrics.js';
+import {BUBBLE_W, CARD_W, GLYPH, MUSIC_X, PRESS, WAVE, WINGS} from './metrics.js';
 import {clean, musicTimes, safeArtUri, waveColours, waveScale, WAVE_BARS} from './model.js';
 
 const H = 240;
@@ -116,12 +116,14 @@ export class MusicView extends BaseView {
         const metaX = M.padX + M.art + M.artGap;
         const metaW = innerW - M.art - M.artGap - M.artGap - WAVE.box;
         const metaTop = M.padTop + (M.topH - 28 - 24) / 2;
+        this._metaW = metaW;
         this._title = textAt(label('island-mx-title'), metaX, metaTop, metaW, 28, 22);
         this._artist = textAt(label('island-mx-artist'), metaX, metaTop + 28, metaW, 24, 18);
         this._root.add_child(this._title);
         this._root.add_child(this._artist);
         this._wave = new Wave();
-        place(this._wave.actor, CARD_W - M.padX - WAVE.box, M.padTop + (M.topH - WAVE.box) / 2);
+        this._waveX = CARD_W - M.padX - WAVE.box;
+        place(this._wave.actor, this._waveX, M.padTop + (M.topH - WAVE.box) / 2);
         this._root.add_child(this._wave.actor);
 
         // Rows are spread like justify-content: space-between between the paddings.
@@ -149,7 +151,7 @@ export class MusicView extends BaseView {
         // Controls (44): prev, play, next centred, 48 apart; output button at the right edge (-10).
         const cx = CARD_W / 2;
         const mk = (name, icon, x, action) => {
-            const b = roundButton('island-mx-btn', name, M.btn, icon, action);
+            const b = roundButton('island-mx-btn', name, M.btn, icon, action, PRESS.cb);
             place(b, x, ctlTop);
             this._root.add_child(b);
             return b;
@@ -171,6 +173,17 @@ export class MusicView extends BaseView {
         const w = this._seekHit.width || 1;
         const f = Math.min(1, Math.max(0, lx / w));
         this.run('media.seek', Math.round(f * d.lengthUs));
+    }
+
+    // Privacy dots in the header row (expanded): the waveform moves left and the title column narrows (mock
+    // .mx-top .wave margin-right, .mx-meta flex: 1).
+    setPrivacyInset(px) {
+        if (this.mode !== 'expanded' || !this._wave)
+            return;
+        const p = Math.max(0, px);
+        easeTo(this._wave.actor, {x: this._waveX - p});
+        for (const l of [this._title, this._artist])
+            easeTo(l, {width: Math.max(0, this._metaW - p)});
     }
 
     preferredSize(mode) {
