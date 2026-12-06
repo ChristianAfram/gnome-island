@@ -298,7 +298,7 @@ export class MprisSource {
 				this._refresh(true);
 			}
 		} catch (error) {
-			logError('mpris position', error);
+			positionError(error);
 		}
 	}
 
