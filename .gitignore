@@ -2,3 +2,4 @@ STATUS.md
 docs/ref-frames/
 node_modules/
 *.compiled
+*.mp4
